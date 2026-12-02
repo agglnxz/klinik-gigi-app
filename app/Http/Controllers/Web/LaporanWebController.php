@@ -25,31 +25,64 @@ class LaporanWebController extends Controller
 
     public function index()
     {
-        $pesanan = Pemesanan::with(['pemeriksaan.pasien', 'lab', 'items.jenisGigi'])
-            ->whereIn('status_pemesanan', ['dalam_proses', 'tiba_di_klinik', 'selesai'])
-            ->orderByDesc('tanggal_dikirim')
+        // Mengambil data pemesanan beserta relasinya
+        $pesanan = Pemesanan::with([
+            'pemeriksaan.pasien',
+            'pesananLab.lab',
+            'items.jenisGigi'
+        ])
+            ->whereIn('status_booking', [
+                'proses_lab',
+                'siap_pasang',
+                'selesai'
+            ])
+            ->orderByDesc('created_at')
             ->get();
 
+        // Menyiapkan data untuk laporan
         $reportRows = $pesanan->map(function ($item) {
             return [
                 'id' => $item->id,
                 'no' => $item->no_pemesanan,
-                'pasien' => $item->pemeriksaan->pasien->nama ?? 'Pasien Terhapus',
-                'jenis' => $item->items->pluck('jenisGigi.nama_jenis')->filter()->join(', ') ?: '-',
-                'tgl' => optional($item->tanggal_dikirim)->format('Y-m-d'),
-                'tglSelesai' => optional($item->estimasi_selesai)->format('Y-m-d'),
-                'laboratorium' => $item->lab->nama_lab ?? '-',
-                'biayaLab' => (float) $item->biaya_lab,
+
+                'pasien' => $item->pemeriksaan->pasien->nama
+                    ?? 'Pasien Terhapus',
+
+                'jenis' => $item->items
+                    ->pluck('jenisGigi.nama_jenis')
+                    ->filter()
+                    ->join(', ') ?: '-',
+
+                'tgl' => optional($item->pesananLab?->tanggal_dikirim)
+                    ->format('Y-m-d'),
+
+                'tglSelesai' => optional($item->pesananLab?->estimasi_selesai)
+                    ->format('Y-m-d'),
+
+                'laboratorium' => $item->pesananLab->lab->nama_lab
+                    ?? '-',
+
+                'biayaLab' => (float) ($item->pesananLab->biaya_lab ?? 0),
+
                 'harga' => (float) $item->harga_pasien,
-                'status' => $item->status_pemesanan,
+
+                'status' => $item->status_booking,
             ];
         })->values();
 
         return view('laporan.index', [
             'pesanan' => $pesanan,
             'reportRows' => $reportRows,
-            'pesananBelumTiba' => $pesanan->where('status_pemesanan', 'dalam_proses')->count(),
-            'pesananSudahTiba' => $pesanan->whereIn('status_pemesanan', ['tiba_di_klinik', 'selesai'])->count(),
+
+            // Jumlah pesanan yang masih diproses di laboratorium
+            'pesananBelumTiba' => $pesanan
+                ->where('status_booking', 'proses_lab')
+                ->count(),
+
+            // Jumlah pesanan yang sudah tiba atau selesai
+            'pesananSudahTiba' => $pesanan
+                ->whereIn('status_booking', ['siap_pasang', 'selesai'])
+                ->count(),
         ]);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Exports;
 
 use App\Models\Pemesanan;
+use App\Models\PesananLab;
 use Illuminate\Support\Collection;
 use Carbon\Carbon;
 use Maatwebsite\Excel\Concerns\FromCollection;
@@ -35,51 +36,64 @@ class LaporanPemesananExport implements
     ) {
     }
 
+    // =====================================================
+    // DATA PEMESANAN
+    // =====================================================
+
     public function collection(): Collection
     {
         if ($this->data !== null) {
             return $this->data;
         }
 
-        return $this->data = Pemesanan::with([
+        $query = Pemesanan::with([
             'pemeriksaan.pasien',
-            'lab',
+            'pesananLab.lab',
             'items.jenisGigi',
         ])
-            ->whereIn('status_pemesanan', [
-                'dalam_proses',
-                'tiba_di_klinik',
+            ->whereIn('status_booking', [
+                'proses_lab',
+                'siap_pasang',
                 'selesai',
             ])
-            ->when($this->dari, function ($query) {
-                $query->whereDate('tanggal_dikirim', '>=', $this->dari);
-            })
-            ->when($this->sampai, function ($query) {
-                $query->whereDate('tanggal_dikirim', '<=', $this->sampai);
-            })
-            ->when($this->status, function ($query) {
-                $query->where('status_pemesanan', $this->status);
-            })
-            ->when($this->search, function ($query) {
-                $search = '%' . $this->search . '%';
-
-                $query->where(function ($query) use ($search) {
-                    $query->whereHas(
-                        'pemeriksaan.pasien',
-                        fn ($q) => $q->where('nama', 'like', $search)
-                    )
-                    ->orWhereHas(
-                        'lab',
-                        fn ($q) => $q->where('nama_lab', 'like', $search)
-                    )
-                    ->orWhereHas(
-                        'items.jenisGigi',
-                        fn ($q) => $q->where('nama_jenis', 'like', $search)
-                    );
+            ->whereHas('pesananLab', function ($q) {
+                $q->when($this->dari, function ($query) {
+                    $query->whereDate('tanggal_dikirim', '>=', $this->dari);
                 });
-            })
-            ->orderByDesc('tanggal_dikirim')
-            ->get();
+
+                $q->when($this->sampai, function ($query) {
+                    $query->whereDate('tanggal_dikirim', '<=', $this->sampai);
+                });
+            });
+
+        $query->when($this->status, function ($q) {
+            $q->where('status_booking', $this->status);
+        });
+
+        $query->when($this->search, function ($q) {
+            $search = '%' . $this->search . '%';
+
+            $q->where(function ($query) use ($search) {
+                $query->whereHas('pemeriksaan.pasien', function ($q) use ($search) {
+                    $q->where('nama', 'like', $search);
+                })
+                ->orWhereHas('pesananLab.lab', function ($q) use ($search) {
+                    $q->where('nama_lab', 'like', $search);
+                })
+                ->orWhereHas('items.jenisGigi', function ($q) use ($search) {
+                    $q->where('nama_jenis', 'like', $search);
+                })
+                ->orWhere('no_pemesanan', 'like', $search);
+            });
+        });
+
+        $query->orderByDesc(
+            PesananLab::select('tanggal_dikirim')
+                ->whereColumn('pesanan_lab.id_pemesanan', 'pemesanan.id')
+                ->limit(1)
+        );
+
+        return $this->data = $query->get();
     }
 
     public function startCell(): string
@@ -87,23 +101,36 @@ class LaporanPemesananExport implements
         return 'A9';
     }
 
+    // =====================================================
+    // HEADER TABEL
+    // =====================================================
+
     public function headings(): array
     {
         return [
             'No',
             'No Pemesanan',
-            'Tgl Pesan',
+            'Tanggal Pesan',
             'Nama Pasien',
-            'Jenis Gigi',
-            'Tanggal Kirim',
-            'Estimasi Selesai',
-            'Tanggal Lunas Pembayaran',
+            'Rincian Jenis Gigi dan Jumlah',
+            'Tanggal Dikirim ke Lab',
+            'Estimasi Selesai Lab',
+            'Tanggal Tiba di Klinik',
             'Laboratorium',
-            'Biaya Lab',
-            'Total Harga',
-            'Status',
+            'Harga Gigi',
+            'Biaya Pemasangan',
+            'Diskon (%)',
+            'Total Harga Pasien',
+            'Biaya Laboratorium',
+            'Status Pembayaran',
+            'Tanggal Pelunasan',
+            'Status Pemesanan',
         ];
     }
+
+    // =====================================================
+    // FORMAT TANGGAL
+    // =====================================================
 
     private function formatTanggal($tanggal): string
     {
@@ -118,79 +145,175 @@ class LaporanPemesananExport implements
         }
     }
 
+    // =====================================================
+    // PERHITUNGAN KEUANGAN
+    // =====================================================
+
+    private function hitungKeuangan($pemesanan): array
+    {
+        $hargaGigi = (float) $pemesanan->items->sum('harga_jual_pasien');
+
+        $biayaPemasangan = (float) ($pemesanan->biaya_pemasangan ?? 0);
+
+        // Diskon di database merupakan persentase
+        $diskonPersen = (float) ($pemesanan->diskon ?? 0);
+
+        $subtotal = $hargaGigi + $biayaPemasangan;
+
+        // Nominal diskon digunakan untuk menghitung total harga
+        $nominalDiskon = round($subtotal * ($diskonPersen / 100));
+
+        $totalHarga = max(0, $subtotal - $nominalDiskon);
+
+        return [
+            'harga_gigi'       => $hargaGigi,
+            'biaya_pemasangan' => $biayaPemasangan,
+            'diskon_persen'    => $diskonPersen,
+            'nominal_diskon'   => $nominalDiskon,
+            'total_harga'      => $totalHarga,
+        ];
+    }
+
+    // =====================================================
+    // RINCIAN JENIS GIGI
+    // =====================================================
+
+    private function formatRincianGigi($items): string
+    {
+        if ($items->isEmpty()) {
+            return '-';
+        }
+
+        return $items
+            ->groupBy(function ($item) {
+                return $item->jenisGigi?->nama_jenis
+                    ?? 'Jenis tidak diketahui';
+            })
+            ->map(function ($kelompok, $namaJenis) {
+                $jumlah = $kelompok->count();
+
+                $subtotal = $kelompok->sum(function ($item) {
+                    return (float) $item->harga_jual_pasien;
+                });
+
+                return $namaJenis
+                    . ': ' . $jumlah . ' gigi'
+                    . ' (Rp ' . number_format($subtotal, 0, ',', '.') . ')';
+            })
+            ->values()
+            ->implode("\n");
+    }
+
+    // =====================================================
+    // MAPPING DATA EXCEL
+    // =====================================================
+
     public function map($pemesanan): array
     {
         $this->nomor++;
 
-        $tanggalLunas =
-            $pemesanan->tanggal_lunas_pembayaran
-            ?? $pemesanan->tanggal_lunas
-            ?? $pemesanan->tanggal_lunas_pasien
-            ?? $pemesanan->tanggal_bayar
-            ?? null;
+        $pesananLab = $pemesanan->pesananLab;
 
-        $biayaLab = $pemesanan->getRawOriginal('biaya_lab');
-        $hargaPasien = $pemesanan->getRawOriginal('harga_pasien');
+        $keuangan = $this->hitungKeuangan($pemesanan);
 
-        $biayaLab = ($biayaLab === null || $biayaLab === '')
-            ? 0
-            : (float) $biayaLab;
+        $biayaLab = (float) ($pesananLab?->biaya_lab ?? 0);
 
-        $hargaPasien = ($hargaPasien === null || $hargaPasien === '')
-            ? 0
-            : (float) $hargaPasien;
+        $statusPembayaran = match ($pemesanan->status_bayar_pasien) {
+            'sudah_lunas' => 'Sudah Lunas',
+            'belum_lunas' => 'Belum Lunas',
+            default => '-',
+        };
+
+        $statusPemesanan = match ($pemesanan->status_booking) {
+            'proses_lab'  => 'Proses Lab',
+            'siap_pasang' => 'Tiba di Klinik',
+            'selesai'     => 'Selesai',
+            'pending'     => 'Pending',
+            default       => '-',
+        };
 
         return [
             $this->nomor,
             $pemesanan->no_pemesanan ?? '-',
+
             $this->formatTanggal($pemesanan->created_at),
-            $pemesanan->pemeriksaan?->pasien?->nama ?? 'Pasien Terhapus',
-            $pemesanan->items
-                ->pluck('jenisGigi.nama_jenis')
-                ->filter()
-                ->unique()
-                ->join(', ') ?: '-',
-            $this->formatTanggal($pemesanan->tanggal_dikirim),
-            $this->formatTanggal($pemesanan->estimasi_selesai),
-            $this->formatTanggal($tanggalLunas),
-            $pemesanan->lab?->nama_lab ?? '-',
+
+            $pemesanan->pemeriksaan?->pasien?->nama
+                ?? 'Pasien Terhapus',
+
+            $this->formatRincianGigi($pemesanan->items),
+
+            $this->formatTanggal($pesananLab?->tanggal_dikirim),
+            $this->formatTanggal($pesananLab?->estimasi_selesai),
+            $this->formatTanggal($pesananLab?->tanggal_tiba),
+
+            $pesananLab?->lab?->nama_lab ?? '-',
+
+            $keuangan['harga_gigi'],
+            $keuangan['biaya_pemasangan'],
+
+            // DISKON DITAMPILKAN DALAM PERSEN
+            $keuangan['diskon_persen'],
+
+            $keuangan['total_harga'],
+
             $biayaLab,
-            $hargaPasien,
-            match ($pemesanan->status_pemesanan) {
-                'dalam_proses' => 'Belum Tiba',
-                'tiba_di_klinik' => 'Tiba di Klinik',
-                'selesai' => 'Selesai',
-                default => $pemesanan->status_pemesanan,
-            },
+
+            $statusPembayaran,
+
+            $this->formatTanggal($pemesanan->tanggal_pelunasan),
+
+            $statusPemesanan,
         ];
     }
+
+    // =====================================================
+    // DESAIN EXCEL
+    // =====================================================
 
     public function registerEvents(): array
     {
         return [
             AfterSheet::class => function (AfterSheet $event) {
+
                 $sheet = $event->sheet->getDelegate();
+
                 $data = $this->collection();
 
                 $headerRow = 9;
                 $dataStartRow = 10;
+
                 $lastDataRow = $dataStartRow + $data->count() - 1;
-                $totalRow = max($dataStartRow, $lastDataRow + 2);
 
-                $blueDark = '174A7E';
-                $blue = '1769AA';
+                $totalRow = $data->count() > 0
+                    ? $lastDataRow + 2
+                    : $dataStartRow + 1;
+
+                // WARNA
+                $blueDark  = '174A7E';
+                $blue      = '1769AA';
                 $blueLight = 'EAF4FC';
-                $blueSoft = 'F7FBFE';
-                $border = 'B8CEDF';
-                $white = 'FFFFFF';
-                $text = '173B5C';
+                $blueSoft  = 'F5F9FD';
+                $border    = 'C7D6E5';
+                $white     = 'FFFFFF';
+                $text      = '263F55';
 
+                $sheet->getDefaultRowDimension()->setRowHeight(21);
+
+                $sheet->getStyle("A1:Q{$totalRow}")
+                    ->getFont()
+                    ->setName('Calibri')
+                    ->setSize(10);
+
+                // =================================================
                 // KOP KLINIK
+                // =================================================
+
                 $sheet->mergeCells('A1:B3');
-                $sheet->mergeCells('C1:L1');
-                $sheet->mergeCells('C2:L2');
-                $sheet->mergeCells('C3:L3');
-                $sheet->mergeCells('A4:L4');
+                $sheet->mergeCells('C1:Q1');
+                $sheet->mergeCells('C2:Q2');
+                $sheet->mergeCells('C3:Q3');
+                $sheet->mergeCells('A4:Q4');
 
                 $sheet->setCellValue('C1', 'KLINIK GIGI WINARDI');
 
@@ -199,12 +322,9 @@ class LaporanPemesananExport implements
                     'Alamat: Jl. KH Hasyim Asyari No. 88, Pancoran Kulon, Rogojampi, Banyuwangi, Jawa Timur 68462'
                 );
 
-                $sheet->setCellValue(
-                    'C3',
-                    'Telepon: 082131797341'
-                );
+                $sheet->setCellValue('C3', 'Telepon: 082131797341');
 
-                // LOGO TANPA GARIS PEMBATAS
+                // LOGO
                 $lokasiLogo = [
                     public_path('images/logo-winardi.png'),
                     public_path('logo-winardi.png'),
@@ -217,96 +337,92 @@ class LaporanPemesananExport implements
                         $drawing->setDescription('Logo Klinik Gigi Winardi');
                         $drawing->setPath($pathLogo);
                         $drawing->setCoordinates('A1');
-                        $drawing->setHeight(64);
-                        $drawing->setOffsetX(12);
-                        $drawing->setOffsetY(1);
+                        $drawing->setHeight(75);
+                        $drawing->setOffsetX(20);
+                        $drawing->setOffsetY(3);
                         $drawing->setWorksheet($sheet);
                         break;
                     }
                 }
 
-                // Hilangkan seluruh border di area logo.
-                $sheet->getStyle('A1:B3')
-                    ->getBorders()
-                    ->getAllBorders()
-                    ->setBorderStyle(Border::BORDER_NONE);
-
                 $sheet->getStyle('A1:B3')->applyFromArray([
                     'alignment' => [
                         'horizontal' => Alignment::HORIZONTAL_CENTER,
-                        'vertical' => Alignment::VERTICAL_CENTER,
+                        'vertical'   => Alignment::VERTICAL_CENTER,
                     ],
                 ]);
 
-                // NAMA KLINIK
-                $sheet->getStyle('C1:L1')->applyFromArray([
+                $sheet->getStyle('C1:Q1')->applyFromArray([
                     'font' => [
-                        'name' => 'Calibri',
-                        'size' => 15,
-                        'bold' => true,
+                        'bold'  => true,
+                        'size'  => 19,
                         'color' => ['rgb' => $blueDark],
                     ],
                     'alignment' => [
                         'horizontal' => Alignment::HORIZONTAL_LEFT,
-                        'vertical' => Alignment::VERTICAL_BOTTOM,
+                        'vertical'   => Alignment::VERTICAL_CENTER,
                     ],
                 ]);
 
-                // ALAMAT DAN TELEPON DIBUAT RAPAT
-                $sheet->getStyle('C2:L3')->applyFromArray([
+                $sheet->getStyle('C2:Q3')->applyFromArray([
                     'font' => [
-                        'name' => 'Calibri',
-                        'size' => 9,
+                        'size'  => 10,
                         'color' => ['rgb' => $text],
                     ],
                     'alignment' => [
                         'horizontal' => Alignment::HORIZONTAL_LEFT,
-                        'vertical' => Alignment::VERTICAL_CENTER,
-                        'wrapText' => false,
+                        'vertical'   => Alignment::VERTICAL_CENTER,
+                        'wrapText'   => true,
                     ],
                 ]);
 
-                // JARAK ANTARBARIS KOP DIPERKECIL
-                $sheet->getRowDimension(1)->setRowHeight(24);
-                $sheet->getRowDimension(2)->setRowHeight(18);
-                $sheet->getRowDimension(3)->setRowHeight(18);
-                $sheet->getRowDimension(4)->setRowHeight(8);
+                $sheet->getRowDimension(1)->setRowHeight(32);
+                $sheet->getRowDimension(2)->setRowHeight(23);
+                $sheet->getRowDimension(3)->setRowHeight(23);
+                $sheet->getRowDimension(4)->setRowHeight(12);
 
-                // GARIS PEMISAH KOP
-                $sheet->getStyle('A4:L4')
-                    ->getBorders()
-                    ->getBottom()
-                    ->setBorderStyle(Border::BORDER_MEDIUM)
-                    ->getColor()
-                    ->setRGB($blueDark);
+                $sheet->getStyle('A4:Q4')->applyFromArray([
+                    'borders' => [
+                        'bottom' => [
+                            'borderStyle' => Border::BORDER_MEDIUM,
+                            'color' => ['rgb' => $blueDark],
+                        ],
+                    ],
+                ]);
 
+                // =================================================
                 // JUDUL LAPORAN
+                // =================================================
+
                 $judul = match ($this->status) {
-                    'dalam_proses' => 'LAPORAN PEMESANAN GIGI PALSU - BELUM TIBA',
-                    'tiba_di_klinik' => 'LAPORAN PEMESANAN GIGI PALSU - TIBA DI KLINIK',
-                    'selesai' => 'LAPORAN PEMESANAN GIGI PALSU - SELESAI',
-                    default => 'LAPORAN PEMESANAN GIGI PALSU',
+                    'proses_lab'  => 'LAPORAN PEMESANAN GIGI PALSU - PROSES LAB',
+                    'siap_pasang' => 'LAPORAN PEMESANAN GIGI PALSU - TIBA DI KLINIK',
+                    'selesai'     => 'LAPORAN PEMESANAN GIGI PALSU - SELESAI',
+                    default       => 'LAPORAN PEMESANAN GIGI PALSU KLINIK GIGI WINARDI',
                 };
 
-                $sheet->mergeCells('A5:L5');
+                $sheet->mergeCells('A5:Q5');
                 $sheet->setCellValue('A5', $judul);
 
-                $sheet->getStyle('A5:L5')->applyFromArray([
+                $sheet->getStyle('A5:Q5')->applyFromArray([
                     'font' => [
-                        'name' => 'Calibri',
-                        'bold' => true,
-                        'size' => 14,
+                        'bold'  => true,
+                        'size'  => 15,
                         'color' => ['rgb' => $blueDark],
                     ],
                     'alignment' => [
                         'horizontal' => Alignment::HORIZONTAL_CENTER,
-                        'vertical' => Alignment::VERTICAL_CENTER,
+                        'vertical'   => Alignment::VERTICAL_CENTER,
                     ],
                 ]);
 
-                $sheet->getRowDimension(5)->setRowHeight(27);
+                $sheet->getRowDimension(5)->setRowHeight(34);
+                $sheet->getRowDimension(6)->setRowHeight(10);
 
+                // =================================================
                 // INFORMASI LAPORAN
+                // =================================================
+
                 $periodeDari = $this->dari
                     ? date('d/m/Y', strtotime($this->dari))
                     : 'Semua tanggal';
@@ -316,49 +432,52 @@ class LaporanPemesananExport implements
                     : 'Semua tanggal';
 
                 $statusText = match ($this->status) {
-                    'dalam_proses' => 'Belum Tiba',
-                    'tiba_di_klinik' => 'Tiba di Klinik',
-                    'selesai' => 'Selesai',
-                    default => 'Semua Status',
+                    'proses_lab'  => 'Proses Lab',
+                    'siap_pasang' => 'Tiba di Klinik',
+                    'selesai'     => 'Selesai',
+                    default       => 'Semua Status',
                 };
 
                 $sheet->setCellValue('A7', 'Jenis Laporan');
                 $sheet->setCellValue('B7', 'Pemesanan Gigi Palsu');
+
                 $sheet->setCellValue('A8', 'Status');
                 $sheet->setCellValue('B8', $statusText);
+
                 $sheet->setCellValue('D7', 'Periode Laporan');
-                $sheet->setCellValue(
-                    'E7',
-                    "{$periodeDari} s.d. {$periodeSampai}"
-                );
+                $sheet->setCellValue('E7', "{$periodeDari} s.d. {$periodeSampai}");
+
                 $sheet->setCellValue('D8', 'Tanggal Cetak');
                 $sheet->setCellValue('E8', date('d/m/Y'));
 
                 $sheet->getStyle('A7:E8')->applyFromArray([
                     'font' => [
-                        'name' => 'Calibri',
-                        'size' => 9,
+                        'size'  => 10,
                         'color' => ['rgb' => $text],
                     ],
                     'alignment' => [
                         'vertical' => Alignment::VERTICAL_CENTER,
+                        'wrapText' => true,
                     ],
                 ]);
 
                 $sheet->getStyle('A7:A8')->getFont()->setBold(true);
                 $sheet->getStyle('D7:D8')->getFont()->setBold(true);
+                $sheet->getStyle('B7:B8')->getFont()->setBold(true);
+                $sheet->getStyle('E7:E8')->getFont()->setBold(true);
 
-                $sheet->getRowDimension(6)->setRowHeight(5);
-                $sheet->getRowDimension(7)->setRowHeight(18);
-                $sheet->getRowDimension(8)->setRowHeight(18);
+                $sheet->getRowDimension(7)->setRowHeight(24);
+                $sheet->getRowDimension(8)->setRowHeight(24);
 
+                // =================================================
                 // HEADER TABEL
-                $sheet->getStyle("A{$headerRow}:L{$headerRow}")
+                // =================================================
+
+                $sheet->getStyle("A{$headerRow}:Q{$headerRow}")
                     ->applyFromArray([
                         'font' => [
-                            'name' => 'Calibri',
-                            'bold' => true,
-                            'size' => 9,
+                            'bold'  => true,
+                            'size'  => 9,
                             'color' => ['rgb' => $white],
                         ],
                         'fill' => [
@@ -367,8 +486,8 @@ class LaporanPemesananExport implements
                         ],
                         'alignment' => [
                             'horizontal' => Alignment::HORIZONTAL_CENTER,
-                            'vertical' => Alignment::VERTICAL_CENTER,
-                            'wrapText' => true,
+                            'vertical'   => Alignment::VERTICAL_CENTER,
+                            'wrapText'   => true,
                         ],
                         'borders' => [
                             'allBorders' => [
@@ -378,19 +497,23 @@ class LaporanPemesananExport implements
                         ],
                     ]);
 
-                $sheet->getRowDimension($headerRow)->setRowHeight(34);
+                $sheet->getRowDimension(9)->setRowHeight(42);
 
-                // STYLE DATA
+                // =================================================
+                // DATA TABEL
+                // =================================================
+
                 if ($data->count() > 0) {
-                    $sheet->getStyle("A{$dataStartRow}:L{$lastDataRow}")
+
+                    $sheet->getStyle("A{$dataStartRow}:Q{$lastDataRow}")
                         ->applyFromArray([
                             'font' => [
-                                'name' => 'Calibri',
-                                'size' => 9,
+                                'size'  => 9,
                                 'color' => ['rgb' => $text],
                             ],
                             'alignment' => [
                                 'vertical' => Alignment::VERTICAL_CENTER,
+                                'wrapText' => true,
                             ],
                             'borders' => [
                                 'allBorders' => [
@@ -400,146 +523,245 @@ class LaporanPemesananExport implements
                             ],
                         ]);
 
+                    // WARNA SELANG-SELING
                     for ($row = $dataStartRow; $row <= $lastDataRow; $row++) {
+
                         if (($row - $dataStartRow) % 2 === 1) {
-                            $sheet->getStyle("A{$row}:L{$row}")
+                            $sheet->getStyle("A{$row}:Q{$row}")
                                 ->getFill()
                                 ->setFillType(Fill::FILL_SOLID);
 
-                            $sheet->getStyle("A{$row}:L{$row}")
+                            $sheet->getStyle("A{$row}:Q{$row}")
                                 ->getFill()
                                 ->getStartColor()
                                 ->setRGB($blueSoft);
                         }
 
-                        $sheet->getRowDimension($row)->setRowHeight(21);
+                        $sheet->getRowDimension($row)->setRowHeight(-1);
                     }
 
                     // FORMAT RUPIAH
-                    $sheet->getStyle("J{$dataStartRow}:K{$lastDataRow}")
-                        ->getNumberFormat()
-                        ->setFormatCode('"Rp" #,##0;-"Rp" #,##0;"Rp" 0');
+                    foreach (['J', 'K', 'M', 'N'] as $column) {
+                        $sheet->getStyle("{$column}{$dataStartRow}:{$column}{$lastDataRow}")
+                            ->getNumberFormat()
+                            ->setFormatCode('"Rp" #,##0;-"Rp" #,##0;"Rp" 0');
+                    }
 
-                    $sheet->getStyle("J{$dataStartRow}:K{$lastDataRow}")
-                        ->getAlignment()
-                        ->setHorizontal(Alignment::HORIZONTAL_RIGHT);
-
-                    $sheet->getStyle("A{$dataStartRow}:C{$lastDataRow}")
-                        ->getAlignment()
-                        ->setHorizontal(Alignment::HORIZONTAL_CENTER);
-
-                    $sheet->getStyle("F{$dataStartRow}:H{$lastDataRow}")
-                        ->getAlignment()
-                        ->setHorizontal(Alignment::HORIZONTAL_CENTER);
-
+                    // FORMAT DISKON PERSEN
                     $sheet->getStyle("L{$dataStartRow}:L{$lastDataRow}")
+                        ->getNumberFormat()
+                        ->setFormatCode('0.##"%"');
+
+                    // RATA KANAN KOLOM KEUANGAN
+                    foreach (['J', 'K', 'L', 'M', 'N'] as $column) {
+                        $sheet->getStyle("{$column}{$dataStartRow}:{$column}{$lastDataRow}")
+                            ->getAlignment()
+                            ->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+                    }
+
+                    // KOLOM TENGAH
+                    foreach (['A', 'B', 'C', 'F', 'G', 'H', 'O', 'P', 'Q'] as $column) {
+                        $sheet->getStyle("{$column}{$dataStartRow}:{$column}{$lastDataRow}")
+                            ->getAlignment()
+                            ->setHorizontal(Alignment::HORIZONTAL_CENTER);
+                    }
+
+                    // RINCIAN GIGI
+                    $sheet->getStyle("E{$dataStartRow}:E{$lastDataRow}")
                         ->getAlignment()
-                        ->setHorizontal(Alignment::HORIZONTAL_CENTER);
+                        ->setHorizontal(Alignment::HORIZONTAL_LEFT);
                 }
 
+                // =================================================
                 // TOTAL KESELURUHAN
-                $totalHarga = $data->sum(
-                    fn ($item) => (float) (
-                        $item->getRawOriginal('harga_pasien') ?? 0
-                    )
-                );
+                // =================================================
 
-                $sheet->mergeCells("A{$totalRow}:J{$totalRow}");
+                $totalHargaGigi = $data->sum(function ($item) {
+                    return (float) $item->items->sum('harga_jual_pasien');
+                });
+
+                $totalPemasangan = $data->sum(function ($item) {
+                    return (float) ($item->biaya_pemasangan ?? 0);
+                });
+
+                // Total nominal diskon untuk perhitungan harga
+                $totalNominalDiskon = $data->sum(function ($item) {
+                    $subtotal = (float) $item->items->sum('harga_jual_pasien')
+                        + (float) ($item->biaya_pemasangan ?? 0);
+
+                    return round($subtotal * ((float) ($item->diskon ?? 0) / 100));
+                });
+
+                $totalHarga = $data->sum(function ($item) {
+                    $subtotal = (float) $item->items->sum('harga_jual_pasien')
+                        + (float) ($item->biaya_pemasangan ?? 0);
+
+                    $diskonNominal = round(
+                        $subtotal * ((float) ($item->diskon ?? 0) / 100)
+                    );
+
+                    return max(0, $subtotal - $diskonNominal);
+                });
+
+                $totalBiayaLab = $data->sum(function ($item) {
+                    return (float) ($item->pesananLab?->biaya_lab ?? 0);
+                });
+
+                // RATA-RATA PERSENTASE DISKON
+                $rataDiskonPersen = $data->count() > 0
+                    ? $data->avg(function ($item) {
+                        return (float) ($item->diskon ?? 0);
+                    })
+                    : 0;
+
+                // MERGE LABEL TOTAL
+                $sheet->mergeCells("A{$totalRow}:I{$totalRow}");
+
+                // MERGE AREA KOSONG DI KANAN
+                $sheet->mergeCells("O{$totalRow}:Q{$totalRow}");
+
                 $sheet->setCellValue("A{$totalRow}", 'TOTAL KESELURUHAN');
-                $sheet->setCellValue("K{$totalRow}", $totalHarga);
 
-                $sheet->getStyle("A{$totalRow}:L{$totalRow}")
+                $sheet->setCellValue("J{$totalRow}", $totalHargaGigi);
+                $sheet->setCellValue("K{$totalRow}", $totalPemasangan);
+
+                // TOTAL DISKON DITAMPILKAN SEBAGAI RATA-RATA PERSEN
+                $sheet->setCellValue("L{$totalRow}", $rataDiskonPersen);
+
+                $sheet->setCellValue("M{$totalRow}", $totalHarga);
+                $sheet->setCellValue("N{$totalRow}", $totalBiayaLab);
+
+                // STYLE BARIS TOTAL
+                $sheet->getStyle("A{$totalRow}:Q{$totalRow}")
                     ->applyFromArray([
                         'fill' => [
                             'fillType' => Fill::FILL_SOLID,
                             'startColor' => ['rgb' => $blueLight],
                         ],
                         'font' => [
-                            'name' => 'Calibri',
-                            'bold' => true,
-                            'size' => 10,
+                            'bold'  => true,
+                            'size'  => 10,
                             'color' => ['rgb' => $blueDark],
                         ],
                         'alignment' => [
                             'vertical' => Alignment::VERTICAL_CENTER,
                         ],
                         'borders' => [
-                            'allBorders' => [
-                                'borderStyle' => Border::BORDER_NONE,
+                            'top' => [
+                                'borderStyle' => Border::BORDER_MEDIUM,
+                                'color' => ['rgb' => $blueDark],
+                            ],
+                            'bottom' => [
+                                'borderStyle' => Border::BORDER_MEDIUM,
+                                'color' => ['rgb' => $blueDark],
+                            ],
+                            'left' => [
+                                'borderStyle' => Border::BORDER_THIN,
+                                'color' => ['rgb' => $blueDark],
+                            ],
+                            'right' => [
+                                'borderStyle' => Border::BORDER_THIN,
+                                'color' => ['rgb' => $blueDark],
                             ],
                         ],
                     ]);
 
-                $sheet->getStyle("A{$totalRow}:L{$totalRow}")
-                    ->getBorders()
-                    ->getTop()
-                    ->setBorderStyle(Border::BORDER_MEDIUM)
-                    ->getColor()
-                    ->setRGB($blueDark);
-
-                $sheet->getStyle("A{$totalRow}:L{$totalRow}")
-                    ->getBorders()
-                    ->getBottom()
-                    ->setBorderStyle(Border::BORDER_MEDIUM)
-                    ->getColor()
-                    ->setRGB($blueDark);
-
-                $sheet->getStyle("K{$totalRow}")
-                    ->getNumberFormat()
-                    ->setFormatCode('"Rp" #,##0;-"Rp" #,##0;"Rp" 0');
-
-                $sheet->getStyle("K{$totalRow}")
+                // LABEL TOTAL
+                $sheet->getStyle("A{$totalRow}:I{$totalRow}")
                     ->getAlignment()
-                    ->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+                    ->setHorizontal(Alignment::HORIZONTAL_LEFT)
+                    ->setVertical(Alignment::VERTICAL_CENTER);
 
-                $sheet->getRowDimension($totalRow)->setRowHeight(25);
+                // FORMAT RUPIAH TOTAL
+                foreach (['J', 'K', 'M', 'N'] as $column) {
+                    $sheet->getStyle("{$column}{$totalRow}")
+                        ->getNumberFormat()
+                        ->setFormatCode('"Rp" #,##0;-"Rp" #,##0;"Rp" 0');
+                }
 
-                // LEBAR KOLOM DISESUAIKAN AGAR CETAKAN LEBIH RINGKAS
+                // FORMAT PERSENTASE TOTAL
+                $sheet->getStyle("L{$totalRow}")
+                    ->getNumberFormat()
+                    ->setFormatCode('0.##"%"');
+
+                // ANGKA TOTAL
+                $sheet->getStyle("J{$totalRow}:N{$totalRow}")
+                    ->getAlignment()
+                    ->setHorizontal(Alignment::HORIZONTAL_RIGHT)
+                    ->setVertical(Alignment::VERTICAL_CENTER);
+
+                // AREA KOSONG KANAN
+                $sheet->getStyle("O{$totalRow}:Q{$totalRow}")
+                    ->getAlignment()
+                    ->setHorizontal(Alignment::HORIZONTAL_CENTER)
+                    ->setVertical(Alignment::VERTICAL_CENTER);
+
+                $sheet->getRowDimension($totalRow)->setRowHeight(32);
+
+                // =================================================
+                // LEBAR KOLOM
+                // =================================================
+
                 $widths = [
                     'A' => 6,
-                    'B' => 17,
-                    'C' => 12,
-                    'D' => 21,
-                    'E' => 22,
-                    'F' => 13,
-                    'G' => 15,
+                    'B' => 19,
+                    'C' => 14,
+                    'D' => 25,
+                    'E' => 34,
+                    'F' => 19,
+                    'G' => 19,
                     'H' => 19,
-                    'I' => 18,
-                    'J' => 13,
-                    'K' => 15,
-                    'L' => 14,
+                    'I' => 22,
+                    'J' => 18,
+                    'K' => 20,
+                    'L' => 15,
+                    'M' => 20,
+                    'N' => 20,
+                    'O' => 19,
+                    'P' => 18,
+                    'Q' => 19,
                 ];
 
                 foreach ($widths as $column => $width) {
                     $sheet->getColumnDimension($column)->setWidth($width);
                 }
 
+                // =================================================
+                // FREEZE HEADER
+                // =================================================
+
                 $sheet->freezePane('A10');
 
+                // =================================================
                 // PENGATURAN CETAK
+                // =================================================
+
                 $sheet->getPageSetup()
                     ->setOrientation(PageSetup::ORIENTATION_LANDSCAPE)
-                    ->setPaperSize(PageSetup::PAPERSIZE_A4)
+                    ->setPaperSize(PageSetup::PAPERSIZE_A3)
                     ->setFitToWidth(1)
                     ->setFitToHeight(0);
 
                 $sheet->getPageSetup()->setFitToPage(true);
+                $sheet->getPageSetup()->setHorizontalCentered(true);
 
-                // Area cetak sesuai isi laporan.
-                $sheet->getPageSetup()->setPrintArea("A1:L{$totalRow}");
+                $sheet->getPageSetup()->setPrintArea("A1:Q{$totalRow}");
 
-                // Margin cetak lebih seimbang.
                 $sheet->getPageMargins()
-                    ->setTop(0.3)
-                    ->setRight(0.3)
-                    ->setLeft(0.3)
-                    ->setBottom(0.4)
+                    ->setTop(0.35)
+                    ->setRight(0.25)
+                    ->setLeft(0.25)
+                    ->setBottom(0.35)
                     ->setHeader(0.1)
                     ->setFooter(0.1);
 
-                $sheet->getStyle("A1:L{$totalRow}")
-                    ->getFont()
-                    ->setName('Calibri');
+                // HEADER DIULANG SAAT PRINT
+                $sheet->getPageSetup()
+                    ->setRowsToRepeatAtTopByStartAndEnd(9, 9);
+
+                // FOOTER HALAMAN
+                $sheet->getHeaderFooter()
+                    ->setOddFooter('&CHalaman &P dari &N');
 
                 $sheet->getProtection()->setSheet(false);
             },
