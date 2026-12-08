@@ -16,14 +16,14 @@
 
         <!-- PERBAIKAN: Menampilkan Pesan Error Validasi Jika Pengisian Salah -->
         @if ($errors->any())
-            <div class="p-4 mb-6 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs space-y-1 shadow-sm">
-                <p class="font-bold text-sm mb-1"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Gagal Menyimpan Data Pasien:</p>
-                <ul class="list-disc pl-4 space-y-0.5">
-                    @foreach ($errors->all() as $error)
-                        <li>{{ $error }}</li>
-                    @endforeach
-                </ul>
-            </div>
+        <div class="p-4 mb-6 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs space-y-1 shadow-sm">
+            <p class="font-bold text-sm mb-1"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Gagal Menyimpan Data Pasien:</p>
+            <ul class="list-disc pl-4 space-y-0.5">
+                @foreach ($errors->all() as $error)
+                <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+        </div>
         @endif
 
         <form action="{{ route('pasien.store') }}" method="POST">
@@ -41,8 +41,7 @@
                     <!-- Nomor Rekam Medis -->
                     <div>
                         <label for="no_rm" class="block text-[11px] font-bold text-gray-800 uppercase tracking-widest mb-2">Nomor Rekam Medis</label>
-                        <!-- PERBAIKAN: Menggunakan old('no_rm') -->
-                        <input type="text" name="no_rm" id="no_rm" value="{{ old('no_rm') }}" placeholder="RM-2023-0042"
+                        <input readonly type="text" name="no_rm" id="no_rm" value="{{ old('no_rm', $noRmOtomatis) }}" placeholder="RM-2026-0001"
                             class="w-full px-4 py-3 bg-gray-50 border-none rounded-lg focus:ring-2 focus:ring-teal-500 focus:shadow-md text-sm text-gray-600 placeholder-gray-400 transition">
                         <p class="text-[10px] text-gray-400 mt-1">*Dihasilkan secara otomatis oleh sistem atau diisi manual secara unik</p>
                     </div>
