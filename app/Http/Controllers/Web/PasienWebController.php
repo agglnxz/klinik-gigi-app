@@ -63,23 +63,42 @@ class PasienWebController extends Controller
         ));
     }
 
+    private function generateNoRm(): string
+    {
+        $tahun = now()->year;
+        $prefix = "RM-{$tahun}-";
+
+        $lastPasien = Pasien::where('no_rm', 'like', "{$prefix}%")
+            ->orderBy('no_rm', 'desc')
+            ->first();
+
+        $nextNumber = $lastPasien
+            ? ((int) substr($lastPasien->no_rm, -4)) + 1
+            : 1;
+
+        return $prefix . str_pad($nextNumber, 4, '0', STR_PAD_LEFT);
+    }
+
     public function create()
     {
-        return view('pasien.create');
+        $noRmOtomatis = $this->generateNoRm();
+        return view('pasien.create', compact('noRmOtomatis'));
     }
 
     public function store(Request $request)
     {
         $request->validate([
-            'no_rm'         => 'required|string|unique:pasien,no_rm',
+            'no_rm'         => 'nullable|string|unique:pasien,no_rm',
             'nama'          => 'required|string|max:100',
             'kontak'        => 'required|string|max:20',
             'jenis_kelamin' => 'required|in:Laki-laki,Perempuan',
             'alamat'        => 'required|string',
         ]);
 
+        $noRm = $request->filled('no_rm') ? $request->no_rm : $this->generateNoRm();
+
         Pasien::create([
-            'no_rm'         => $request->no_rm,
+            'no_rm'         => $noRm,
             'nama'          => $request->nama,
             'kontak'        => $request->kontak,
             'jenis_kelamin' => $request->jenis_kelamin,
