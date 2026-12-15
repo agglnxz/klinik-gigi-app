@@ -6,6 +6,7 @@ use App\Models\Laboratorium;
 use App\Models\Pemeriksaan;
 use App\Models\Pemesanan;
 use App\Models\PemesananItem;
+use App\Models\PesananLab;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -26,16 +27,22 @@ class PemesananTest extends TestCase
 
         // Act
         $pemesanan = Pemesanan::create([
-            'no_pemesanan'     => 'PSN-20261025-001',
-            'id_pemeriksaan'   => $pemeriksaan->id,
+            'no_pemesanan'        => 'PSN-20261025-001',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'harga_pasien'        => 600000,
+            'diskon'              => 10,
+            'biaya_pemasangan'    => 50000,
+            'status_bayar_pasien' => 'belum_lunas',
+            'status_booking'      => 'proses_lab',
+        ]);
+
+        $pesananLab = PesananLab::create([
+            'id_pemesanan'     => $pemesanan->id,
             'id_lab'           => $lab->id,
             'tanggal_dikirim'  => '2026-10-25',
             'estimasi_selesai' => '2026-10-30',
             'biaya_lab'        => 200000,
-            'harga_pasien'     => 600000,
             'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'diskon'           => 10,
         ]);
 
         // Assert
@@ -43,8 +50,9 @@ class PemesananTest extends TestCase
         self::assertSame('pemesanan', $pemesanan->getTable());
         self::assertTrue($pemesanan->pemeriksaan->is($pemeriksaan));
         self::assertTrue($pemesanan->lab->is($lab));
-        self::assertInstanceOf(Carbon::class, $pemesanan->tanggal_dikirim);
-        self::assertInstanceOf(Carbon::class, $pemesanan->estimasi_selesai);
+        self::assertTrue($pemesanan->pesananLab->is($pesananLab));
+        self::assertInstanceOf(Carbon::class, $pemesanan->pesananLab->tanggal_dikirim);
+        self::assertInstanceOf(Carbon::class, $pemesanan->pesananLab->estimasi_selesai);
     }
 
     /**
@@ -58,12 +66,14 @@ class PemesananTest extends TestCase
         $gigi2 = \App\Models\JenisGigi::factory()->create();
 
         PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $gigi1->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $gigi1->id,
+            'harga_jual_pasien' => 500000,
         ]);
         PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $gigi2->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $gigi2->id,
+            'harga_jual_pasien' => 600000,
         ]);
 
         // Act
@@ -77,16 +87,16 @@ class PemesananTest extends TestCase
     /**
      * DataProvider untuk pengujian accessor is_terlambat.
      *
-     * @return array<string, array{string, int, bool}>
+     * @return array<string, array{string, int, ?int, bool}>
      */
     public static function dataStatusTerlambat(): array
     {
         return [
-            'dalam_proses_dan_lewat_deadline' => ['dalam_proses', -1, true],
-            'dalam_proses_dan_hari_ini'        => ['dalam_proses', 0, false],
-            'dalam_proses_dan_masih_ada_waktu' => ['dalam_proses', 2, false],
-            'selesai_meskipun_lewat_deadline'  => ['selesai', -2, false],
-            'tiba_di_klinik_lewat_deadline'    => ['tiba_di_klinik', -3, false],
+            'proses_lab_dan_lewat_deadline'    => ['proses_lab', -1, null, true],
+            'proses_lab_dan_hari_ini'          => ['proses_lab', 0, null, false],
+            'proses_lab_dan_masih_ada_waktu'   => ['proses_lab', 2, null, false],
+            'selesai_meskipun_lewat_deadline'  => ['selesai', -2, -2, false],
+            'siap_pasang_lewat_deadline'       => ['siap_pasang', -3, -1, false],
         ];
     }
 
@@ -94,13 +104,17 @@ class PemesananTest extends TestCase
      * Test accessor is_terlambat menggunakan DataProvider.
      */
     #[DataProvider('dataStatusTerlambat')]
-    public function test_accessor_is_terlambat(string $status, int $offsetDays, bool $expected): void
+    public function test_accessor_is_terlambat(string $status, int $offsetDays, ?int $tibaOffset, bool $expected): void
     {
         // Arrange
         $estimasi = Carbon::today()->addDays($offsetDays)->toDateString();
         $pemesanan = Pemesanan::factory()->create([
-            'status_pemesanan' => $status,
+            'status_booking' => $status,
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $pemesanan->id,
             'estimasi_selesai' => $estimasi,
+            'tanggal_tiba'     => $tibaOffset !== null ? Carbon::today()->addDays($tibaOffset)->toDateString() : null,
         ]);
 
         // Act
@@ -116,25 +130,33 @@ class PemesananTest extends TestCase
     public function test_scope_hampir_jatuh_tempo(): void
     {
         // Arrange
-        // 1. Termasuk: dalam_proses dan estimasi H+2
-        $p1 = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+        // 1. Termasuk: belum tiba dan estimasi H+2
+        $p1 = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $p1->id,
             'estimasi_selesai' => Carbon::today()->addDays(2),
+            'tanggal_tiba'     => null,
         ]);
-        // 2. Termasuk: dalam_proses dan estimasi hari ini
-        $p2 = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+        // 2. Termasuk: belum tiba dan estimasi hari ini
+        $p2 = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $p2->id,
             'estimasi_selesai' => Carbon::today(),
+            'tanggal_tiba'     => null,
         ]);
-        // 3. Tidak Termasuk: dalam_proses tapi estimasi H+5 (> H+3)
-        $p3 = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+        // 3. Tidak Termasuk: belum tiba tapi estimasi H+5 (> H+3)
+        $p3 = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $p3->id,
             'estimasi_selesai' => Carbon::today()->addDays(5),
+            'tanggal_tiba'     => null,
         ]);
-        // 4. Tidak Termasuk: estimasi H+1 tapi status 'selesai'
-        $p4 = Pemesanan::factory()->create([
-            'status_pemesanan' => 'selesai',
+        // 4. Tidak Termasuk: estimasi H+1 tapi sudah tiba (tanggal_tiba tidak null)
+        $p4 = Pemesanan::factory()->create(['status_booking' => 'selesai']);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $p4->id,
             'estimasi_selesai' => Carbon::today()->addDays(1),
+            'tanggal_tiba'     => Carbon::today(),
         ]);
 
         // Act

@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Models\Pemesanan;
+use App\Models\PesananLab;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -18,8 +19,12 @@ class PemesananModelTest extends TestCase
     {
         // Arrange
         $pemesanan = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $pemesanan->id,
             'estimasi_selesai' => Carbon::now()->subDays(1)->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
 
         // Act
@@ -34,8 +39,12 @@ class PemesananModelTest extends TestCase
     {
         // Arrange
         $pemesanan = Pemesanan::factory()->create([
-            'status_pemesanan' => 'selesai',
+            'status_booking' => 'selesai',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $pemesanan->id,
             'estimasi_selesai' => Carbon::now()->subDays(1)->toDateString(),
+            'tanggal_tiba'     => Carbon::now()->subDays(1)->toDateString(),
         ]);
 
         // Act
@@ -50,8 +59,12 @@ class PemesananModelTest extends TestCase
     {
         // Arrange
         $pemesanan = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $pemesanan->id,
             'estimasi_selesai' => Carbon::now()->addDays(5)->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
 
         // Act
@@ -65,17 +78,25 @@ class PemesananModelTest extends TestCase
     public function scope_hampir_jatuh_tempo_returns_only_dalam_proses_within_3_days(): void
     {
         // Arrange
-        $within = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+        $within = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $within->id,
             'estimasi_selesai' => Carbon::now()->addDays(2)->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
-        $far = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+
+        $far = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $far->id,
             'estimasi_selesai' => Carbon::now()->addDays(10)->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
-        $done = Pemesanan::factory()->create([
-            'status_pemesanan' => 'selesai',
+
+        $done = Pemesanan::factory()->create(['status_booking' => 'selesai']);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $done->id,
             'estimasi_selesai' => Carbon::now()->addDays(1)->toDateString(),
+            'tanggal_tiba'     => Carbon::now()->toDateString(),
         ]);
 
         // Act
@@ -89,12 +110,16 @@ class PemesananModelTest extends TestCase
 
     #[Test]
     #[DataProvider('terlambatProvider')]
-    public function is_terlambat_data_provider(bool $expected, string $status, int $daysOffset): void
+    public function is_terlambat_data_provider(bool $expected, string $status, int $daysOffset, ?int $tibaOffset): void
     {
         // Arrange
         $pemesanan = Pemesanan::factory()->create([
-            'status_pemesanan' => $status,
+            'status_booking' => $status,
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $pemesanan->id,
             'estimasi_selesai' => Carbon::now()->addDays($daysOffset)->toDateString(),
+            'tanggal_tiba'     => $tibaOffset !== null ? Carbon::now()->addDays($tibaOffset)->toDateString() : null,
         ]);
 
         // Act
@@ -107,9 +132,9 @@ class PemesananModelTest extends TestCase
     public static function terlambatProvider(): array
     {
         return [
-            'terlambat'   => [true, 'dalam_proses', -2],
-            'belum mulai' => [false, 'dalam_proses', 5],
-            'selesai'     => [false, 'selesai', -2],
+            'terlambat'   => [true, 'proses_lab', -2, null],
+            'belum mulai' => [false, 'proses_lab', 5, null],
+            'selesai'     => [false, 'selesai', -2, -1],
         ];
     }
 }

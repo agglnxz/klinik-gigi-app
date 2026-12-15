@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Pemesanan;
+use App\Models\PesananLab;
 use App\Models\Notifikasi;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -18,8 +19,12 @@ class GenerateNotifikasiTest extends TestCase
     public function command_creates_notification_for_overdue_order(): void
     {
         $overdue = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $overdue->id,
             'estimasi_selesai' => Carbon::today()->subDays(2)->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
 
         $this->artisan('notifikasi:generate')->assertSuccessful();
@@ -36,8 +41,12 @@ class GenerateNotifikasiTest extends TestCase
     public function command_creates_notification_for_due_soon_order(): void
     {
         $soon = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $soon->id,
             'estimasi_selesai' => Carbon::today()->addDays(2)->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
 
         $this->artisan('notifikasi:generate')->assertSuccessful();
@@ -53,8 +62,12 @@ class GenerateNotifikasiTest extends TestCase
     public function command_creates_notification_for_today_order(): void
     {
         $today = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $today->id,
             'estimasi_selesai' => Carbon::today()->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
 
         $this->artisan('notifikasi:generate')->assertSuccessful();
@@ -69,9 +82,13 @@ class GenerateNotifikasiTest extends TestCase
     #[\PHPUnit\Framework\Attributes\Test]
     public function command_skips_completed_orders(): void
     {
-        Pemesanan::factory()->create([
-            'status_pemesanan' => 'selesai',
+        $selesai = Pemesanan::factory()->create([
+            'status_booking' => 'selesai',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $selesai->id,
             'estimasi_selesai' => Carbon::today()->subDays(1)->toDateString(),
+            'tanggal_tiba'     => Carbon::today()->subDays(1)->toDateString(),
         ]);
 
         $this->artisan('notifikasi:generate')->assertSuccessful();
@@ -84,8 +101,12 @@ class GenerateNotifikasiTest extends TestCase
     public function command_does_not_duplicate_notification_same_day(): void
     {
         $p = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $p->id,
             'estimasi_selesai' => Carbon::today()->subDays(1)->toDateString(),
+            'tanggal_tiba'     => null,
         ]);
 
         $this->artisan('notifikasi:generate')->assertSuccessful();

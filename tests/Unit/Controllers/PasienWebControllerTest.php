@@ -219,12 +219,34 @@ class PasienWebControllerTest extends TestCase
     public static function requiredPasienFields(): array
     {
         return [
-            'missing_no_rm'         => ['no_rm'],
             'missing_nama'          => ['nama'],
             'missing_kontak'        => ['kontak'],
             'missing_jenis_kelamin' => ['jenis_kelamin'],
             'missing_alamat'        => ['alamat'],
         ];
+    }
+
+    /**
+     * Test store auto-generates no_rm when left empty.
+     */
+    public function test_store_auto_generates_no_rm_when_empty(): void
+    {
+        $request = Request::create('/pasien', 'POST', [
+            'no_rm'         => '',
+            'nama'          => 'Pasien Auto RM',
+            'kontak'        => '081234567890',
+            'jenis_kelamin' => 'Laki-laki',
+            'alamat'        => 'Jl. Merdeka No. 1',
+        ]);
+        $request->setLaravelSession(app('session.store'));
+
+        $controller = new PasienWebController();
+        $response = $controller->store($request);
+
+        self::assertInstanceOf(RedirectResponse::class, $response);
+        self::assertDatabaseCount('pasien', 1);
+        $pasien = Pasien::first();
+        self::assertStringStartsWith('RM-' . now()->year . '-', $pasien->no_rm);
     }
 
     /**

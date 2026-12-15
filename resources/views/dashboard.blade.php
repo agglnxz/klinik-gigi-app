@@ -9,7 +9,9 @@
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        @if (Auth::user()->role === 'Admin')
         <a href="{{ route('pasien.index') }}">
+        @endif
             <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
                 <div class="flex justify-between items-start mb-4">
                     <div class="p-3 bg-teal-100 text-teal-600 rounded-lg">
@@ -22,7 +24,9 @@
                     {{ $totalPasien }}
                 </h3>
             </div>
+        @if (Auth::user()->role === 'Admin')
         </a>
+        @endif
         <a href="{{ route('pemesanan.index') }}">
             <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
                 <div class="flex justify-between items-start mb-4">
@@ -101,7 +105,7 @@
                 <tbody class="divide-y divide-gray-50">
                     @forelse ($laporanPesanan as $pesanan)
                         @php
-                            $sudahTiba = in_array($pesanan->status_pemesanan, ['tiba_di_klinik', 'selesai']);
+                            $sudahTiba = in_array($pesanan->status_booking, ['siap_pasang', 'selesai']);
                         @endphp
                         <tr class="hover:bg-gray-50/50 transition-colors">
                             <td class="px-6 py-4 text-sm font-bold text-[#176851]">{{ $pesanan->no_pemesanan }}</td>
@@ -110,9 +114,9 @@
                                     {{ $pesanan->pemeriksaan->pasien->nama ?? 'Pasien Terhapus' }}</p>
                                 <p class="text-[10px] text-gray-400">{{ $pesanan->pemeriksaan->pasien->no_rm ?? '-' }}</p>
                             </td>
-                            <td class="px-6 py-4 text-sm text-gray-700">{{ $pesanan->lab->nama_lab ?? '-' }}</td>
+                            <td class="px-6 py-4 text-sm text-gray-700">{{ $pesanan->pesananLab->lab->nama_lab ?? '-' }}</td>
                             <td class="px-6 py-4 text-sm text-gray-700">
-                                {{ optional($pesanan->estimasi_selesai)->translatedFormat('d M Y') ?? '-' }}
+                                {{ optional($pesanan->pesananLab?->estimasi_selesai)->translatedFormat('d M Y') ?? '-' }}
                             </td>
                             <td class="px-6 py-4">
                                 <span
@@ -120,7 +124,7 @@
                                     {{ $sudahTiba ? 'Sudah Tiba' : 'Belum Tiba' }}
                                 </span>
                                 <p class="text-[10px] text-gray-400 mt-1">
-                                    {{ str_replace('_', ' ', ucfirst($pesanan->status_pemesanan)) }}</p>
+                                    {{ str_replace('_', ' ', ucfirst($pesanan->status_booking)) }}</p>
                             </td>
                         </tr>
                     @empty

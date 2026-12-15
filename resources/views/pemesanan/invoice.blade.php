@@ -491,14 +491,6 @@
             </div>
         </div>
     </div>
-
-    <script>
-        // Membuka dialog cetak bawaan browser secara otomatis setelah
-        // halaman faktur selesai dirender, sesuai alur cetak invoice.
-        window.addEventListener('load', function() {
-            window.print();
-        });
-    </script>
 </body>
 
 </html>

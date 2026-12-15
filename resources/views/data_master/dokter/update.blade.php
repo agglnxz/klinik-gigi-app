@@ -7,7 +7,7 @@
     <div class="flex justify-between items-end">
         <div>
             <h3 class="text-2xl font-bold text-black-1000">Edit Data Dokter</h3>
-            <p class="text-sm text-gray-500 font-linght">Lengkapi detail pemeriksaan pasien untuk pencatatan rekam medis yang akurat.</p>
+            <p class="text-sm text-gray-500 font-light">Perbarui informasi profil dan status aktif dokter klinik.</p>
         </div>
     </div>
 
