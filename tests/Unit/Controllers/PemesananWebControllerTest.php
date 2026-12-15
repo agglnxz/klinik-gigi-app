@@ -5,14 +5,13 @@ namespace Tests\Unit\Controllers;
 use App\Http\Controllers\Web\PemesananWebController;
 use App\Models\Dokter;
 use App\Models\JenisGigi;
-use App\Models\Laboratorium;
 use App\Models\Notifikasi;
 use App\Models\Pasien;
 use App\Models\Pemeriksaan;
 use App\Models\Pemesanan;
 use App\Models\PemesananItem;
+use App\Models\PesananLab;
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -32,8 +31,8 @@ class PemesananWebControllerTest extends TestCase
     public function test_index_displays_view_with_stats(): void
     {
         // Arrange
-        Pemesanan::factory()->create(['status_pemesanan' => 'dalam_proses']);
-        Pemesanan::factory()->create(['status_pemesanan' => 'selesai']);
+        Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        Pemesanan::factory()->create(['status_booking' => 'selesai']);
 
         $request = Request::create('/pemesanan', 'GET');
         $controller = new PemesananWebController();
@@ -75,8 +74,9 @@ class PemesananWebControllerTest extends TestCase
         $pemesanan = Pemesanan::factory()->create();
         $gigi = JenisGigi::factory()->create(['nama_jenis' => 'Akrilik Mahkota']);
         PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $gigi->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $gigi->id,
+            'harga_jual_pasien' => 500000,
         ]);
 
         $controller = new PemesananWebController();
@@ -111,23 +111,18 @@ class PemesananWebControllerTest extends TestCase
     {
         // Arrange
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
         $gigi1 = JenisGigi::factory()->create(['estimasi_biaya' => 500000]);
         $gigi2 = JenisGigi::factory()->create(['estimasi_biaya' => 500000]);
 
-        // Biaya lab = 200.000, Total Gigi = 1.000.000 -> Subtotal = 1.200.000
+        // Biaya Pemasangan = 200.000, Total Gigi = 1.000.000 -> Subtotal = 1.200.000
         // Diskon 10% = 120.000 -> Harga Pasien = 1.080.000
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-20261025-777',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '200.000', // Contains dots to test string cleaning
-            'diskon'           => 10,
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [$gigi1->id, $gigi2->id],
+            'no_pemesanan'        => 'PSN-20261025-777',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '200.000', // Contains dots to test string cleaning
+            'diskon'              => 10,
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [$gigi1->id, $gigi2->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -142,24 +137,29 @@ class PemesananWebControllerTest extends TestCase
 
         $pemesanan = Pemesanan::where('no_pemesanan', 'PSN-20261025-777')->first();
         self::assertNotNull($pemesanan);
-        self::assertEquals(200000, (float) $pemesanan->biaya_lab);
+        self::assertEquals(200000, (float) $pemesanan->biaya_pemasangan);
         self::assertEquals(1080000, (float) $pemesanan->harga_pasien);
+        self::assertSame('pending', $pemesanan->status_booking);
         self::assertSame(2, PemesananItem::where('id_pemesanan', $pemesanan->id)->count());
     }
 
     /**
-     * Test updateStatus modifies order status.
+     * Test updateStatus modifies order status when dental work has arrived from lab.
      */
     public function test_update_status_updates_record(): void
     {
         $pemesanan = Pemesanan::factory()->create([
-            'status_pemesanan' => 'dalam_proses',
-            'status_bayar_lab' => 'belum_lunas',
+            'status_booking'      => 'proses_lab',
+            'status_bayar_pasien' => 'belum_lunas',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => now()->toDateString(),
         ]);
 
-        $request = Request::create("/pemesanan/{$pemesanan->id}/status", 'PATCH', [
-            'status_pemesanan' => 'tiba_di_klinik',
-            'status_bayar_lab' => 'sudah_lunas',
+        $request = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+            'status_booking'      => 'siap_pasang',
+            'status_bayar_pasien' => 'sudah_lunas',
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -168,8 +168,32 @@ class PemesananWebControllerTest extends TestCase
 
         self::assertInstanceOf(RedirectResponse::class, $response);
         $pemesanan->refresh();
-        self::assertSame('tiba_di_klinik', $pemesanan->status_pemesanan);
-        self::assertSame('sudah_lunas', $pemesanan->status_bayar_lab);
+        self::assertSame('siap_pasang', $pemesanan->status_booking);
+        self::assertSame('sudah_lunas', $pemesanan->status_bayar_pasien);
+    }
+
+    /**
+     * Test updateStatus rejects ready/completed statuses when lab order has not arrived.
+     */
+    public function test_update_status_rejects_siap_pasang_when_not_arrived_from_lab(): void
+    {
+        $pemesanan = Pemesanan::factory()->create([
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => null,
+        ]);
+
+        $request = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+            'status_booking' => 'siap_pasang',
+        ]);
+        $request->setLaravelSession(app('session.store'));
+
+        $controller = new PemesananWebController();
+
+        $this->expectException(ValidationException::class);
+        $controller->updateStatus($request, $pemesanan->id);
     }
 
     /**
@@ -216,22 +240,23 @@ class PemesananWebControllerTest extends TestCase
         $direktur = User::factory()->create(['role' => 'Direktur']);
         Auth::login($direktur);
 
-        $pemesanan = Pemesanan::factory()->create(['status_pemesanan' => 'dalam_proses']);
+        $pemesanan = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => now()->toDateString(),
+        ]);
         Notifikasi::factory()->create(['pemesanan_id' => $pemesanan->id]);
 
         $gigiBaru = JenisGigi::factory()->create(['estimasi_biaya' => 800000]);
 
         $request = Request::create("/pemesanan/{$pemesanan->id}", 'PUT', [
-            'no_pemesanan'     => $pemesanan->no_pemesanan,
-            'id_pemeriksaan'   => $pemesanan->id_pemeriksaan,
-            'id_lab'           => $pemesanan->id_lab,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '100000',
-            'diskon'           => 0,
-            'status_bayar_lab' => 'sudah_lunas',
-            'status_pemesanan' => 'selesai', // trigger notification cleanup
-            'items'            => [$gigiBaru->id],
+            'no_pemesanan'        => $pemesanan->no_pemesanan,
+            'id_pemeriksaan'      => $pemesanan->id_pemeriksaan,
+            'biaya_pemasangan'    => '100000',
+            'diskon'              => 0,
+            'status_bayar_pasien' => 'sudah_lunas',
+            'status_booking'      => 'selesai', // trigger notification cleanup
+            'items'               => [$gigiBaru->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -245,7 +270,7 @@ class PemesananWebControllerTest extends TestCase
         self::assertSame(route('pemesanan.index'), $response->getTargetUrl());
 
         $pemesanan->refresh();
-        self::assertSame('selesai', $pemesanan->status_pemesanan);
+        self::assertSame('selesai', $pemesanan->status_booking);
         self::assertEquals(900000, (float) $pemesanan->harga_pasien);
 
         // Notifications should be deleted
@@ -253,7 +278,9 @@ class PemesananWebControllerTest extends TestCase
 
         // Pivot items updated
         self::assertSame(1, PemesananItem::where('id_pemesanan', $pemesanan->id)->count());
-        self::assertSame($gigiBaru->id, PemesananItem::where('id_pemesanan', $pemesanan->id)->first()->id_jenis_gigi);
+        $savedItem = PemesananItem::where('id_pemesanan', $pemesanan->id)->first();
+        self::assertSame($gigiBaru->id, $savedItem->id_jenis_gigi);
+        self::assertEquals(800000.0, (float) $savedItem->harga_jual_pasien);
     }
 
     /**
@@ -284,10 +311,10 @@ class PemesananWebControllerTest extends TestCase
      */
     public function test_pemesanan_riwayat_returns_view(): void
     {
-        Pemesanan::factory()->create(['status_pemesanan' => 'selesai']);
-        Pemesanan::factory()->create(['status_pemesanan' => 'tiba_di_klinik']);
+        Pemesanan::factory()->create(['status_booking' => 'selesai']);
+        Pemesanan::factory()->create(['status_booking' => 'siap_pasang']);
 
-        $request = Request::create('/pemesanan/riwayat', 'GET');
+        $request = Request::create('/riwayat-pemesanan', 'GET');
         $controller = new PemesananWebController();
 
         $response = $controller->pemesananRiwayat($request);
@@ -303,7 +330,7 @@ class PemesananWebControllerTest extends TestCase
     }
 
     /**
-     * Test invoice view contains complete patient identity, dental items, lab, and pricing data.
+     * Test invoice view contains complete patient identity, dental items, and billing data.
      */
     public function test_invoice_provides_complete_order_data_for_print(): void
     {
@@ -318,25 +345,22 @@ class PemesananWebControllerTest extends TestCase
             'id_pasien' => $pasien->id,
             'id_dokter' => $dokter->id,
         ]);
-        $lab = Laboratorium::factory()->create(['nama_lab' => 'Laboratorium Utama Dental']);
-        $gigiA = JenisGigi::factory()->create(['nama_jenis' => 'Crown Zirconia']);
-        $gigiB = JenisGigi::factory()->create(['nama_jenis' => 'Inlay Porselein']);
+        $gigiA = JenisGigi::factory()->create(['nama_jenis' => 'Crown Zirconia', 'estimasi_biaya' => 600000]);
+        $gigiB = JenisGigi::factory()->create(['nama_jenis' => 'Inlay Porselein', 'estimasi_biaya' => 300000]);
 
         $pemesanan = Pemesanan::factory()->create([
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'no_pemesanan'     => 'PSN-INV-999',
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => 350000,
-            'harga_pasien'     => 1500000,
-            'status_bayar_lab' => 'sudah_lunas',
-            'status_pemesanan' => 'tiba_di_klinik',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'no_pemesanan'        => 'PSN-INV-999',
+            'biaya_pemasangan'    => 150000,
+            'diskon'              => 10,
+            'harga_pasien'        => 1500000,
+            'status_bayar_pasien' => 'sudah_lunas',
+            'status_booking'      => 'siap_pasang',
         ]);
 
-        PemesananItem::create(['id_pemesanan' => $pemesanan->id, 'id_jenis_gigi' => $gigiA->id]);
-        PemesananItem::create(['id_pemesanan' => $pemesanan->id, 'id_jenis_gigi' => $gigiA->id]);
-        PemesananItem::create(['id_pemesanan' => $pemesanan->id, 'id_jenis_gigi' => $gigiB->id]);
+        PemesananItem::create(['id_pemesanan' => $pemesanan->id, 'id_jenis_gigi' => $gigiA->id, 'harga_jual_pasien' => 600000]);
+        PemesananItem::create(['id_pemesanan' => $pemesanan->id, 'id_jenis_gigi' => $gigiA->id, 'harga_jual_pasien' => 600000]);
+        PemesananItem::create(['id_pemesanan' => $pemesanan->id, 'id_jenis_gigi' => $gigiB->id, 'harga_jual_pasien' => 300000]);
 
         $controller = new PemesananWebController();
 
@@ -350,6 +374,10 @@ class PemesananWebControllerTest extends TestCase
         $data = $response->getData();
         self::assertArrayHasKey('data', $data);
         self::assertArrayHasKey('groupedItems', $data);
+        self::assertArrayHasKey('totalItemGigi', $data);
+        self::assertArrayHasKey('biayaPemasangan', $data);
+        self::assertArrayHasKey('diskon', $data);
+        self::assertArrayHasKey('totalTagihan', $data);
 
         $orderData = $data['data'];
         // Identitas pasien & dokter
@@ -358,16 +386,13 @@ class PemesananWebControllerTest extends TestCase
         self::assertSame('081234567899', $orderData->pemeriksaan->pasien->kontak);
         self::assertSame('drg. Budi Raharjo', $orderData->pemeriksaan->dokter->nama);
 
-        // Data laboratorium & tanggal
-        self::assertSame('Laboratorium Utama Dental', $orderData->lab->nama_lab);
-        self::assertSame('2026-10-25', Carbon::parse($orderData->tanggal_dikirim)->format('Y-m-d'));
-        self::assertSame('2026-10-30', Carbon::parse($orderData->estimasi_selesai)->format('Y-m-d'));
-
-        // Biaya lab, harga pasien, status pembayaran & pemesanan
-        self::assertEquals(350000.0, (float) $orderData->biaya_lab);
-        self::assertEquals(1500000.0, (float) $orderData->harga_pasien);
-        self::assertSame('sudah_lunas', $orderData->status_bayar_lab);
-        self::assertSame('tiba_di_klinik', $orderData->status_pemesanan);
+        // Rincian biaya pasien, status pembayaran & booking
+        self::assertEquals(1500000.0, $data['totalItemGigi']);
+        self::assertEquals(150000.0, $data['biayaPemasangan']);
+        self::assertEquals(10.0, $data['diskon']);
+        self::assertEquals(1649990.0, $data['totalTagihan']);
+        self::assertSame('sudah_lunas', $orderData->status_bayar_pasien);
+        self::assertSame('siap_pasang', $orderData->status_booking);
 
         // Verifikasi rincian grouped items
         $grouped = $data['groupedItems'];
@@ -382,19 +407,14 @@ class PemesananWebControllerTest extends TestCase
      */
     public function test_store_fails_without_pemeriksaan_and_does_not_save_data(): void
     {
-        $lab = Laboratorium::factory()->create();
         $gigi = JenisGigi::factory()->create();
 
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-FAIL-001',
-            'id_pemeriksaan'   => 99999, // non-existent
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '100000',
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [$gigi->id],
+            'no_pemesanan'        => 'PSN-FAIL-001',
+            'id_pemeriksaan'      => 99999, // non-existent
+            'biaya_pemasangan'    => '100000',
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [$gigi->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -416,18 +436,13 @@ class PemesananWebControllerTest extends TestCase
     public function test_store_fails_without_items_and_does_not_save_data(): void
     {
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
 
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-FAIL-002',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '100000',
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [], // empty items
+            'no_pemesanan'        => 'PSN-FAIL-002',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '100000',
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [], // empty items
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -444,23 +459,19 @@ class PemesananWebControllerTest extends TestCase
     }
 
     /**
-     * Test store fails and does not save data when lab ID is invalid.
+     * Test store fails and does not save data when biaya_pemasangan is negative.
      */
-    public function test_store_fails_with_invalid_lab_id_and_does_not_save_data(): void
+    public function test_store_fails_with_negative_installation_fee_and_does_not_save_data(): void
     {
         $pemeriksaan = Pemeriksaan::factory()->create();
         $gigi = JenisGigi::factory()->create();
 
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-FAIL-003',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => 88888, // non-existent lab
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '100000',
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [$gigi->id],
+            'no_pemesanan'        => 'PSN-FAIL-003',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '-50000',
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [$gigi->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -468,9 +479,9 @@ class PemesananWebControllerTest extends TestCase
 
         try {
             $controller->store($request);
-            self::fail('Expected ValidationException for invalid id_lab');
+            self::fail('Expected ValidationException for negative biaya_pemasangan');
         } catch (ValidationException $e) {
-            self::assertArrayHasKey('id_lab', $e->errors());
+            self::assertArrayHasKey('biaya_pemasangan', $e->errors());
         }
 
         self::assertDatabaseCount('pemesanan', 0);
@@ -482,18 +493,13 @@ class PemesananWebControllerTest extends TestCase
     public function test_store_fails_with_invalid_jenis_gigi_id_and_does_not_save_data(): void
     {
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
 
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-FAIL-004',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '100000',
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [99999], // non-existent dental type
+            'no_pemesanan'        => 'PSN-FAIL-004',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '100000',
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [99999], // non-existent dental type
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -510,24 +516,20 @@ class PemesananWebControllerTest extends TestCase
     }
 
     /**
-     * Test store fails and does not save data when date formats are invalid.
+     * Test store fails and does not save data when discount exceeds 100%.
      */
-    public function test_store_fails_with_invalid_dates_and_does_not_save_data(): void
+    public function test_store_fails_with_invalid_discount_and_does_not_save_data(): void
     {
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
         $gigi = JenisGigi::factory()->create();
 
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-FAIL-005',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => 'bukan-format-tanggal',
-            'estimasi_selesai' => 'invalid-date',
-            'biaya_lab'        => '100000',
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [$gigi->id],
+            'no_pemesanan'        => 'PSN-FAIL-005',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '100000',
+            'diskon'              => 150, // exceeds max:100
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [$gigi->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -535,72 +537,73 @@ class PemesananWebControllerTest extends TestCase
 
         try {
             $controller->store($request);
-            self::fail('Expected ValidationException for invalid date fields');
+            self::fail('Expected ValidationException for invalid diskon > 100');
         } catch (ValidationException $e) {
-            self::assertArrayHasKey('tanggal_dikirim', $e->errors());
-            self::assertArrayHasKey('estimasi_selesai', $e->errors());
+            self::assertArrayHasKey('diskon', $e->errors());
         }
 
         self::assertDatabaseCount('pemesanan', 0);
     }
 
     /**
-     * Test store fails and does not save data when status values are outside allowed list.
+     * Test store and updateStatus fail when status values are outside allowed list.
      */
-    public function test_store_fails_with_invalid_status_enum_and_does_not_save_data(): void
+    public function test_store_and_update_status_fail_with_invalid_status_enum(): void
     {
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
         $gigi = JenisGigi::factory()->create();
 
-        $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-FAIL-006',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '100000',
-            'status_bayar_lab' => 'kredit_cicilan', // invalid enum
-            'status_pemesanan' => 'tuntas_selamanya', // invalid enum
-            'items'            => [$gigi->id],
+        $storeRequest = Request::create('/pemesanan', 'POST', [
+            'no_pemesanan'        => 'PSN-FAIL-006',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '100000',
+            'status_bayar_pasien' => 'kredit_cicilan', // invalid enum
+            'items'               => [$gigi->id],
         ]);
-        $request->setLaravelSession(app('session.store'));
+        $storeRequest->setLaravelSession(app('session.store'));
 
         $controller = new PemesananWebController();
 
         try {
-            $controller->store($request);
-            self::fail('Expected ValidationException for invalid enum status');
+            $controller->store($storeRequest);
+            self::fail('Expected ValidationException for invalid enum status_bayar_pasien');
         } catch (ValidationException $e) {
-            self::assertArrayHasKey('status_bayar_lab', $e->errors());
-            self::assertArrayHasKey('status_pemesanan', $e->errors());
+            self::assertArrayHasKey('status_bayar_pasien', $e->errors());
         }
 
         self::assertDatabaseCount('pemesanan', 0);
+
+        $pemesanan = Pemesanan::factory()->create(['status_booking' => 'pending']);
+        $statusRequest = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+            'status_booking' => 'tuntas_selamanya', // invalid enum
+        ]);
+        $statusRequest->setLaravelSession(app('session.store'));
+
+        try {
+            $controller->updateStatus($statusRequest, $pemesanan->id);
+            self::fail('Expected ValidationException for invalid enum status_booking');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('status_booking', $e->errors());
+        }
     }
 
     /**
-     * Test store price calculation with single item, 0% discount, and lab fee.
+     * Test store price calculation with single item, 0% discount, and installation fee.
      */
-    public function test_store_calculates_single_item_zero_discount_with_lab_fee(): void
+    public function test_store_calculates_single_item_zero_discount_with_installation_fee(): void
     {
         // Arrange
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
         $gigi = JenisGigi::factory()->create(['estimasi_biaya' => 500000]);
 
-        // Item 500.000 + Lab 100.000, diskon 0% -> Total 600.000
+        // Item 500.000 + Biaya Pasang 100.000, diskon 0% -> Total 600.000
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-CALC-SINGLE',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '100.000',
-            'diskon'           => 0,
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [$gigi->id],
+            'no_pemesanan'        => 'PSN-CALC-SINGLE',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '100.000',
+            'diskon'              => 0,
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [$gigi->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -613,7 +616,7 @@ class PemesananWebControllerTest extends TestCase
         self::assertInstanceOf(RedirectResponse::class, $response);
         $order = Pemesanan::where('no_pemesanan', 'PSN-CALC-SINGLE')->first();
         self::assertNotNull($order);
-        self::assertEquals(100000.0, (float) $order->biaya_lab);
+        self::assertEquals(100000.0, (float) $order->biaya_pemasangan);
         self::assertEquals(600000.0, (float) $order->harga_pasien);
     }
 
@@ -624,22 +627,17 @@ class PemesananWebControllerTest extends TestCase
     {
         // Arrange
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
         $gigi1 = JenisGigi::factory()->create(['estimasi_biaya' => 600000]);
         $gigi2 = JenisGigi::factory()->create(['estimasi_biaya' => 400000]);
 
-        // Total gigi 1.000.000 + Lab 200.000 = 1.200.000, Diskon 100% -> Total 0
+        // Total gigi 1.000.000 + Pasang 200.000 = 1.200.000, Diskon 100% -> Total 0
         $request = Request::create('/pemesanan', 'POST', [
-            'no_pemesanan'     => 'PSN-CALC-FREE',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '200.000',
-            'diskon'           => 100,
-            'status_bayar_lab' => 'sudah_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [$gigi1->id, $gigi2->id],
+            'no_pemesanan'        => 'PSN-CALC-FREE',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '200.000',
+            'diskon'              => 100,
+            'status_bayar_pasien' => 'sudah_lunas',
+            'items'               => [$gigi1->id, $gigi2->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -652,7 +650,7 @@ class PemesananWebControllerTest extends TestCase
         self::assertInstanceOf(RedirectResponse::class, $response);
         $order = Pemesanan::where('no_pemesanan', 'PSN-CALC-FREE')->first();
         self::assertNotNull($order);
-        self::assertEquals(200000.0, (float) $order->biaya_lab);
+        self::assertEquals(200000.0, (float) $order->biaya_pemasangan);
         self::assertEquals(0.0, (float) $order->harga_pasien);
         self::assertSame(2, PemesananItem::where('id_pemesanan', $order->id)->count());
     }
@@ -664,32 +662,33 @@ class PemesananWebControllerTest extends TestCase
     {
         // Arrange
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
-        $gigi = JenisGigi::factory()->create();
+        $gigi = JenisGigi::factory()->create(['estimasi_biaya' => 600000]);
 
         $pemesanan = Pemesanan::factory()->create([
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'no_pemesanan'     => 'PSN-STATIC-001',
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => 250000,
-            'harga_pasien'     => 850000,
-            'status_pemesanan' => 'dalam_proses',
-            'status_bayar_lab' => 'belum_lunas',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'no_pemesanan'        => 'PSN-STATIC-001',
+            'biaya_pemasangan'    => 250000,
+            'harga_pasien'        => 850000,
+            'status_booking'      => 'proses_lab',
+            'status_bayar_pasien' => 'belum_lunas',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => now()->toDateString(),
         ]);
 
         PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $gigi->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $gigi->id,
+            'harga_jual_pasien' => 600000,
         ]);
 
-        $request = Request::create("/pemesanan/{$pemesanan->id}/status", 'PATCH', [
-            'status_pemesanan' => 'tiba_di_klinik',
-            'status_bayar_lab' => 'sudah_lunas',
+        $request = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+            'status_booking'      => 'siap_pasang',
+            'status_bayar_pasien' => 'sudah_lunas',
             // Even if an attacker tries to pass altered amounts via status endpoint:
-            'harga_pasien'     => 10000,
-            'biaya_lab'        => 5000,
+            'harga_pasien'        => 10000,
+            'biaya_pemasangan'    => 5000,
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -703,14 +702,12 @@ class PemesananWebControllerTest extends TestCase
         $pemesanan->refresh();
 
         // Statuses are updated
-        self::assertSame('tiba_di_klinik', $pemesanan->status_pemesanan);
-        self::assertSame('sudah_lunas', $pemesanan->status_bayar_lab);
+        self::assertSame('siap_pasang', $pemesanan->status_booking);
+        self::assertSame('sudah_lunas', $pemesanan->status_bayar_pasien);
 
         // Core order details must NOT be modified
         self::assertSame('PSN-STATIC-001', $pemesanan->no_pemesanan);
-        self::assertSame('2026-10-25', Carbon::parse($pemesanan->tanggal_dikirim)->format('Y-m-d'));
-        self::assertSame('2026-10-30', Carbon::parse($pemesanan->estimasi_selesai)->format('Y-m-d'));
-        self::assertEquals(250000.0, (float) $pemesanan->biaya_lab);
+        self::assertEquals(250000.0, (float) $pemesanan->biaya_pemasangan);
         self::assertEquals(850000.0, (float) $pemesanan->harga_pasien);
         self::assertSame(1, PemesananItem::where('id_pemesanan', $pemesanan->id)->count());
     }
@@ -739,21 +736,18 @@ class PemesananWebControllerTest extends TestCase
         Auth::login($user);
 
         $pemesanan = Pemesanan::factory()->create([
-            'no_pemesanan' => 'PSN-SECURE-001',
-            'biaya_lab'    => 200000,
-            'harga_pasien' => 700000,
+            'no_pemesanan'     => 'PSN-SECURE-001',
+            'biaya_pemasangan' => 200000,
+            'harga_pasien'     => 700000,
         ]);
 
         $request = Request::create("/pemesanan/{$pemesanan->id}", 'PUT', [
-            'no_pemesanan'     => 'PSN-SECURE-001',
-            'id_pemeriksaan'   => $pemesanan->id_pemeriksaan,
-            'id_lab'           => $pemesanan->id_lab,
-            'tanggal_dikirim'  => '2026-10-25',
-            'estimasi_selesai' => '2026-10-30',
-            'biaya_lab'        => '999999',
-            'status_bayar_lab' => 'sudah_lunas',
-            'status_pemesanan' => 'selesai',
-            'items'            => [JenisGigi::factory()->create()->id],
+            'no_pemesanan'        => 'PSN-SECURE-001',
+            'id_pemeriksaan'      => $pemesanan->id_pemeriksaan,
+            'biaya_pemasangan'    => '999999',
+            'status_bayar_pasien' => 'sudah_lunas',
+            'status_booking'      => 'selesai',
+            'items'               => [JenisGigi::factory()->create()->id],
         ]);
         $request->setLaravelSession(app('session.store'));
 
@@ -769,7 +763,7 @@ class PemesananWebControllerTest extends TestCase
 
         // Database record remains unchanged
         $pemesanan->refresh();
-        self::assertEquals(200000.0, (float) $pemesanan->biaya_lab);
+        self::assertEquals(200000.0, (float) $pemesanan->biaya_pemasangan);
         self::assertEquals(700000.0, (float) $pemesanan->harga_pasien);
     }
 

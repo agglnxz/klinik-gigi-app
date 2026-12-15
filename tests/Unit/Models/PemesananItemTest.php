@@ -23,8 +23,9 @@ class PemesananItemTest extends TestCase
 
         // Act
         $item = PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $jenisGigi->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $jenisGigi->id,
+            'harga_jual_pasien' => $jenisGigi->estimasi_biaya ?? 500000,
         ]);
 
         // Assert
@@ -42,8 +43,9 @@ class PemesananItemTest extends TestCase
         $pemesanan = Pemesanan::factory()->create();
         $jenisGigi = JenisGigi::factory()->create();
         $item = PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $jenisGigi->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $jenisGigi->id,
+            'harga_jual_pasien' => $jenisGigi->estimasi_biaya ?? 500000,
         ]);
 
         // Act

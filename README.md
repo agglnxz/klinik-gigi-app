@@ -33,7 +33,7 @@ Ikuti langkah-langkah berikut untuk menjalankan proyek di lingkungan lokal Anda:
 
 ### 1. Prasyarat
 Pastikan perangkat Anda sudah terinstal:
-* PHP (>= 8.1)
+* PHP (>= 8.3)
 * Composer
 * MySQL / XAMPP
 
@@ -81,9 +81,9 @@ Anda dapat menguji fungsi multi-role dan sistem *approval* menggunakan akun bawa
 
 | Role | Email | Password | Hak Akses Utama |
 | :--- | :--- | :--- | :--- |
-| **Admin** | `admin@klinik.com` | `password` | Mengelola data master, input pasien, transaksi, & mengajukan hapus data. |
-| **Direktur** | `direktur@klinik.com` | `password` | *Approval* pengajuan hapus data & manajemen akun karyawan. |
-| **Marketing** | `marketing@klinik.com` | `password` | Memantau infografis dashboard & daftar pesanan (Dilarang melihat Rekam Medis). |
+| **Admin** | `admin@klinik.com` | `password123` | Mengelola data master, input pasien, transaksi, & mengajukan hapus data. |
+| **Direktur** | `direktur@klinik.com` | `password123` | *Approval* pengajuan hapus data & manajemen akun karyawan. |
+| **Marketing** | `marketing@klinik.com` | `password123` | Memantau infografis dashboard & daftar pesanan (Dilarang melihat Rekam Medis). |
 
 ## 📂 Struktur Folder Inti
 

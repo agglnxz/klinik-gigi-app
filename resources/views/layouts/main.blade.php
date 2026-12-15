@@ -36,7 +36,7 @@
             aria-hidden="true"
         ></div>
 
-        <div class="flex-1 flex flex-col h-screen overflow-hidden relative z-0">
+        <div class="flex-1 min-w-0 flex flex-col h-screen overflow-hidden relative z-0">
             @include('layouts.navbar')
 
             <main class="p-8 bg-teal-50 flex-1 overflow-y-auto">

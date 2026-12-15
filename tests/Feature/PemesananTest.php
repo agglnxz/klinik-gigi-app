@@ -4,10 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Models\Pemeriksaan;
-use App\Models\Laboratorium;
 use App\Models\JenisGigi;
 use App\Models\Pemesanan;
-use App\Models\PemesananItem;
+use App\Models\PesananLab;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -48,30 +47,26 @@ class PemesananTest extends TestCase
     {
         $admin = $this->admin();
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
         $gigi1 = JenisGigi::factory()->create(['estimasi_biaya' => 100000, 'is_aktif' => true]);
         $gigi2 = JenisGigi::factory()->create(['estimasi_biaya' => 200000, 'is_aktif' => true]);
 
         $response = $this->actingAs($admin)->post('/pemesanan', [
-            'no_pemesanan'     => 'PSN-TEST-001',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => now()->toDateString(),
-            'estimasi_selesai' => now()->addDays(3)->toDateString(),
-            'biaya_lab'        => '50.000',
-            'diskon'           => 10,
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
-            'items'            => [$gigi1->id, $gigi2->id],
+            'no_pemesanan'        => 'PSN-TEST-001',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => '50.000',
+            'diskon'              => 10,
+            'status_bayar_pasien' => 'belum_lunas',
+            'items'               => [$gigi1->id, $gigi2->id],
         ]);
 
         $response->assertRedirect(route('pemesanan.index'));
 
-        // total gigi 300000 + biaya lab 50000 = 350000; diskon 10% = 35000; harga = 315000
+        // total gigi 300000 + biaya pemasangan 50000 = 350000; diskon 10% = 35000; harga_pasien = 315000
         $this->assertDatabaseHas('pemesanan', [
-            'no_pemesanan'  => 'PSN-TEST-001',
-            'harga_pasien'  => 315000,
-            'biaya_lab'     => 50000,
+            'no_pemesanan'     => 'PSN-TEST-001',
+            'harga_pasien'     => 315000,
+            'biaya_pemasangan' => 50000,
+            'status_booking'   => 'pending',
         ]);
         $this->assertDatabaseCount('pemesanan_items', 2);
     }
@@ -81,17 +76,12 @@ class PemesananTest extends TestCase
     {
         $admin = $this->admin();
         $pemeriksaan = Pemeriksaan::factory()->create();
-        $lab = Laboratorium::factory()->create();
 
         $response = $this->actingAs($admin)->post('/pemesanan', [
-            'no_pemesanan'     => 'PSN-TEST-002',
-            'id_pemeriksaan'   => $pemeriksaan->id,
-            'id_lab'           => $lab->id,
-            'tanggal_dikirim'  => now()->toDateString(),
-            'estimasi_selesai' => now()->addDays(3)->toDateString(),
-            'biaya_lab'        => 0,
-            'status_bayar_lab' => 'belum_lunas',
-            'status_pemesanan' => 'dalam_proses',
+            'no_pemesanan'        => 'PSN-TEST-002',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'biaya_pemasangan'    => 0,
+            'status_bayar_pasien' => 'belum_lunas',
         ]);
 
         $response->assertSessionHasErrors('items');
@@ -101,14 +91,18 @@ class PemesananTest extends TestCase
     public function admin_can_update_status_pemesanan(): void
     {
         $admin = $this->admin();
-        $pemesanan = Pemesanan::factory()->create(['status_pemesanan' => 'dalam_proses']);
+        $pemesanan = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => now()->toDateString(),
+        ]);
 
         $response = $this->actingAs($admin)->patch("/pemesanan/{$pemesanan->id}/update-status", [
-            'status_pemesanan' => 'tiba_di_klinik',
+            'status_booking' => 'siap_pasang',
         ]);
 
         $response->assertRedirect();
-        $this->assertDatabaseHas('pemesanan', ['id' => $pemesanan->id, 'status_pemesanan' => 'tiba_di_klinik']);
+        $this->assertDatabaseHas('pemesanan', ['id' => $pemesanan->id, 'status_booking' => 'siap_pasang']);
     }
 
     #[Test]

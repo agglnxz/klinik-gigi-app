@@ -69,7 +69,7 @@ class PasienTest extends TestCase
 
         $response = $this->actingAs($admin)->post('/pasien', []);
 
-        $response->assertSessionHasErrors(['no_rm', 'nama', 'kontak', 'jenis_kelamin', 'alamat']);
+        $response->assertSessionHasErrors(['nama', 'kontak', 'jenis_kelamin', 'alamat']);
     }
 
     #[Test]

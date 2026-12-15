@@ -21,10 +21,10 @@ class DashboardWebControllerTest extends TestCase
         // Arrange
         Pasien::factory()->count(3)->create();
 
-        Pemesanan::factory()->create(['status_pemesanan' => 'dalam_proses']);
-        Pemesanan::factory()->create(['status_pemesanan' => 'dalam_proses']);
-        Pemesanan::factory()->create(['status_pemesanan' => 'tiba_di_klinik']);
-        Pemesanan::factory()->create(['status_pemesanan' => 'selesai']);
+        Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        Pemesanan::factory()->create(['status_booking' => 'siap_pasang']);
+        Pemesanan::factory()->create(['status_booking' => 'selesai']);
 
         $controller = new DashboardWebController();
 
@@ -37,7 +37,7 @@ class DashboardWebControllerTest extends TestCase
 
         $data = $response->getData();
         self::assertSame(Pasien::count(), $data['totalPasien']);
-        self::assertSame(2, $data['pesananProses']);
+        self::assertSame(3, $data['pesananProses']);
         self::assertSame(1, $data['pesananSelesai']);
         self::assertSame(2, $data['pesananBelumTiba']);
         self::assertSame(2, $data['pesananSudahTiba']);

@@ -22,8 +22,8 @@ class LaporanWebControllerTest extends TestCase
     public function test_index_returns_view_with_report_rows(): void
     {
         // Arrange
-        Pemesanan::factory()->create(['status_pemesanan' => 'dalam_proses']);
-        Pemesanan::factory()->create(['status_pemesanan' => 'selesai']);
+        Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        Pemesanan::factory()->create(['status_booking' => 'selesai']);
 
         $controller = new LaporanWebController();
 

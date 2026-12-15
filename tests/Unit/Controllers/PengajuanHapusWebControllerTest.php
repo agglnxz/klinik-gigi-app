@@ -398,8 +398,9 @@ class PengajuanHapusWebControllerTest extends TestCase
         $jenisGigi = \App\Models\JenisGigi::factory()->create();
         $pemesanan = \App\Models\Pemesanan::factory()->create();
         \App\Models\PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $jenisGigi->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $jenisGigi->id,
+            'harga_jual_pasien' => $jenisGigi->estimasi_biaya ?? 500000,
         ]);
 
         $pengajuan = PengajuanHapus::factory()->create([

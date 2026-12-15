@@ -505,10 +505,9 @@
                     <label>Status</label>
                     <select id="fStatus">
                         <option value="">Semua status</option>
-                        <option value="dalam_proses">Belum Tiba</option>
-                        <option value="tiba_di_klinik">Tiba di Klinik</option>
+                        <option value="proses_lab">Proses Lab</option>
+                        <option value="siap_pasang">Tiba di Klinik</option>
                         <option value="selesai">Selesai</option>
-                        <option value="dibatalkan">Dibatalkan</option>
                     </select>
                 </div>
 
@@ -552,6 +551,13 @@
                 &mdash; file akan berisi persis baris yang sedang tampil.</p>
 
         </div>
+
+        <script
+            id="laporan-data"
+            type="application/json"
+            data-pemesanan-url="{{ url('/pemesanan') }}"
+            data-export-url="{{ route('laporan.export') }}"
+        >@json($reportRows)</script>
 
         <script>
             const legacyData = [{
@@ -688,7 +694,10 @@
                 },
             ];
 
-            const data = @json($reportRows);
+            const laporanDataEl = document.getElementById('laporan-data');
+            const data = JSON.parse(laporanDataEl.textContent);
+            const pemesananBaseUrl = laporanDataEl.dataset.pemesananUrl;
+            const exportUrl = laporanDataEl.dataset.exportUrl;
 
             const rupiah = n => "Rp " + Number(n).toLocaleString("id-ID");
             const tglIndo = s => {
@@ -698,12 +707,12 @@
                 return `${d} ${bln[parseInt(m,10)-1]} ${y}`;
             };
             const statusLabel = s => ({
-                dalam_proses: "Belum Tiba",
-                tiba_di_klinik: "Tiba di Klinik",
-                selesai: "Selesai",
-                dibatalkan: "Dibatalkan"
-            } [s] || s);
-            const statusClass = s => s === "selesai" || s === "tiba_di_klinik" ? "selesai" : "proses";
+                pending: "Pending",
+                proses_lab: "Proses Lab",
+                siap_pasang: "Tiba di Klinik",
+                selesai: "Selesai"
+            }[s] || s);
+            const statusClass = s => (s === "selesai" || s === "siap_pasang") ? "selesai" : "proses";
             const initials = name => name.split(" ").filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase();
 
             function getFiltered() {
@@ -751,7 +760,7 @@
                 <td>${rupiah(r.biayaLab)}</td>
                 <td>${rupiah(r.harga)}</td>
                 <td><span class="status ${statusClass(r.status)}">${statusLabel(r.status)}</span></td>
-                <td><a class="btn-sm" href="${@json(url('/pemesanan'))}/${r.id}">Detail</a></td>
+                <td><a class="btn-sm" href="${pemesananBaseUrl}/${r.id}">Detail</a></td>
       `;
                         tbody.appendChild(tr);
                     });
@@ -759,8 +768,8 @@
 
                 document.getElementById('sumTotal').textContent = rows.length;
                 document.getElementById('sumSelesai').textContent = rows.filter(r => r.status === "selesai" || r.status ===
-                    "tiba_di_klinik").length;
-                document.getElementById('sumProses').textContent = rows.filter(r => r.status === "dalam_proses").length;
+                    "siap_pasang").length;
+                document.getElementById('sumProses').textContent = rows.filter(r => r.status === "proses_lab" || r.status === "pending").length;
                 document.getElementById('printedCount').textContent = rows.length;
 
                 return rows;
@@ -796,7 +805,7 @@
                     status: document.getElementById('fStatus').value,
                 });
 
-                window.location.href = `{{ route('laporan.export') }}?${params.toString()}`;
+                window.location.href = `${exportUrl}?${params.toString()}`;
             });
 
             render();

@@ -9,6 +9,7 @@ use App\Models\Pasien;
 use App\Models\Pemeriksaan;
 use App\Models\Pemesanan;
 use App\Models\PemesananItem;
+use App\Models\PesananLab;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Maatwebsite\Excel\Events\AfterSheet;
@@ -29,36 +30,38 @@ class LaporanPemesananExportTest extends TestCase
     }
 
     /**
-     * Test headings contains exactly 12 columns with expected titles.
+     * Test headings contains exactly 17 columns with expected titles.
      */
-    public function test_headings_returns_twelve_expected_columns(): void
+    public function test_headings_returns_expected_columns(): void
     {
         $export = new LaporanPemesananExport();
         $headings = $export->headings();
 
-        self::assertCount(12, $headings);
+        self::assertCount(17, $headings);
         self::assertSame('No', $headings[0]);
         self::assertSame('No Pemesanan', $headings[1]);
         self::assertSame('Nama Pasien', $headings[3]);
-        self::assertSame('Status', $headings[11]);
+        self::assertSame('Total Harga Pasien', $headings[12]);
+        self::assertSame('Biaya Laboratorium', $headings[13]);
+        self::assertSame('Status Pemesanan', $headings[16]);
     }
 
     /**
-     * Data provider untuk pemetaan status pemesanan ke teks laporan.
+     * Data provider untuk pemetaan status booking ke teks laporan.
      *
      * @return array<string, array{string, string}>
      */
     public static function dataStatusLaporan(): array
     {
         return [
-            'status_dalam_proses' => ['dalam_proses', 'Belum Tiba'],
-            'status_tiba_di_klinik'=> ['tiba_di_klinik', 'Tiba di Klinik'],
-            'status_selesai'      => ['selesai', 'Selesai'],
+            'status_proses_lab'  => ['proses_lab', 'Proses Lab'],
+            'status_siap_pasang' => ['siap_pasang', 'Tiba di Klinik'],
+            'status_selesai'     => ['selesai', 'Selesai'],
         ];
     }
 
     /**
-     * Test map method formats values, items, and status text accurately.
+     * Test map method formats values, items, financials, and status text accurately.
      */
     #[DataProvider('dataStatusLaporan')]
     public function test_map_formats_row_accurately(string $dbStatus, string $expectedStatusText): void
@@ -67,32 +70,41 @@ class LaporanPemesananExportTest extends TestCase
         $pasien = Pasien::factory()->create(['nama' => 'Budi Santoso']);
         $pemeriksaan = Pemeriksaan::factory()->create(['id_pasien' => $pasien->id]);
         $lab = Laboratorium::factory()->create(['nama_lab' => 'Lab Mahkota']);
-        $gigi1 = JenisGigi::factory()->create(['nama_jenis' => 'Gigi Tiruan Sebagian']);
-        $gigi2 = JenisGigi::factory()->create(['nama_jenis' => 'Gigi Tiruan Lengkap']);
+        $gigi1 = JenisGigi::factory()->create(['nama_jenis' => 'Gigi Tiruan Sebagian', 'estimasi_biaya' => 500000]);
+        $gigi2 = JenisGigi::factory()->create(['nama_jenis' => 'Gigi Tiruan Lengkap', 'estimasi_biaya' => 600000]);
 
         $pemesanan = Pemesanan::factory()->create([
-            'no_pemesanan'     => 'PSN-20261025-099',
-            'id_pemeriksaan'   => $pemeriksaan->id,
+            'no_pemesanan'        => 'PSN-20261025-099',
+            'id_pemeriksaan'      => $pemeriksaan->id,
+            'harga_pasien'        => 1200000,
+            'biaya_pemasangan'    => 100000,
+            'diskon'              => 0,
+            'status_bayar_pasien' => 'belum_lunas',
+            'status_booking'      => $dbStatus,
+            'created_at'          => Carbon::create(2026, 10, 25, 10, 0, 0),
+        ]);
+
+        PesananLab::factory()->create([
+            'id_pemesanan'     => $pemesanan->id,
             'id_lab'           => $lab->id,
             'tanggal_dikirim'  => '2026-10-25',
             'estimasi_selesai' => '2026-10-30',
             'biaya_lab'        => 350000,
-            'harga_pasien'     => 1200000,
-            'status_pemesanan' => $dbStatus,
-            'created_at'       => Carbon::create(2026, 10, 25, 10, 0, 0),
         ]);
 
         PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $gigi1->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $gigi1->id,
+            'harga_jual_pasien' => 500000,
         ]);
         PemesananItem::create([
-            'id_pemesanan'  => $pemesanan->id,
-            'id_jenis_gigi' => $gigi2->id,
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $gigi2->id,
+            'harga_jual_pasien' => 600000,
         ]);
 
         // Eager load relations for map
-        $pemesanan->load(['pemeriksaan.pasien', 'lab', 'items.jenisGigi']);
+        $pemesanan->load(['pemeriksaan.pasien', 'pesananLab.lab', 'items.jenisGigi']);
 
         $export = new LaporanPemesananExport();
 
@@ -100,7 +112,7 @@ class LaporanPemesananExportTest extends TestCase
         $row = $export->map($pemesanan);
 
         // Assert
-        self::assertCount(12, $row);
+        self::assertCount(17, $row);
         self::assertSame(1, $row[0]); // nomor urut
         self::assertSame('PSN-20261025-099', $row[1]);
         self::assertSame('25/10/2026', $row[2]);
@@ -110,9 +122,13 @@ class LaporanPemesananExportTest extends TestCase
         self::assertSame('25/10/2026', $row[5]);
         self::assertSame('30/10/2026', $row[6]);
         self::assertSame('Lab Mahkota', $row[8]);
-        self::assertEquals(350000.0, $row[9]);
-        self::assertEquals(1200000.0, $row[10]);
-        self::assertSame($expectedStatusText, $row[11]);
+        self::assertEquals(1100000.0, $row[9]); // harga gigi
+        self::assertEquals(100000.0, $row[10]); // biaya pemasangan
+        self::assertEquals(0.0, $row[11]); // diskon %
+        self::assertEquals(1200000.0, $row[12]); // total harga pasien
+        self::assertEquals(350000.0, $row[13]); // biaya lab
+        self::assertSame('Belum Lunas', $row[14]);
+        self::assertSame($expectedStatusText, $row[16]);
     }
 
     /**
@@ -122,10 +138,11 @@ class LaporanPemesananExportTest extends TestCase
     {
         // Arrange
         $pemesanan = new Pemesanan([
-            'no_pemesanan'     => null,
-            'tanggal_dikirim'  => null,
-            'estimasi_selesai' => null,
-            'status_pemesanan' => 'dalam_proses',
+            'no_pemesanan'        => null,
+            'status_booking'      => 'proses_lab',
+            'status_bayar_pasien' => 'belum_lunas',
+            'biaya_pemasangan'    => 0,
+            'diskon'              => 0,
         ]);
         $export = new LaporanPemesananExport();
 
@@ -139,8 +156,11 @@ class LaporanPemesananExportTest extends TestCase
         self::assertSame('-', $row[5]); // tgl kirim
         self::assertSame('-', $row[6]); // estimasi
         self::assertSame('-', $row[8]); // lab
-        self::assertEquals(0.0, $row[9]); // biaya lab
-        self::assertEquals(0.0, $row[10]); // harga pasien
+        self::assertEquals(0.0, $row[9]);  // harga gigi
+        self::assertEquals(0.0, $row[10]); // biaya pemasangan
+        self::assertEquals(0.0, $row[12]); // total harga
+        self::assertEquals(0.0, $row[13]); // biaya lab
+        self::assertSame('Proses Lab', $row[16]);
     }
 
     /**
@@ -153,15 +173,21 @@ class LaporanPemesananExportTest extends TestCase
         $pasienB = Pasien::factory()->create(['nama' => 'Doni Salman']);
 
         $pem1 = Pemesanan::factory()->create([
-            'id_pemeriksaan'   => Pemeriksaan::factory()->create(['id_pasien' => $pasienA->id])->id,
-            'tanggal_dikirim'  => '2026-10-01',
-            'status_pemesanan' => 'dalam_proses',
+            'id_pemeriksaan' => Pemeriksaan::factory()->create(['id_pasien' => $pasienA->id])->id,
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'    => $pem1->id,
+            'tanggal_dikirim' => '2026-10-01',
         ]);
 
         $pem2 = Pemesanan::factory()->create([
-            'id_pemeriksaan'   => Pemeriksaan::factory()->create(['id_pasien' => $pasienB->id])->id,
-            'tanggal_dikirim'  => '2026-10-15',
-            'status_pemesanan' => 'selesai',
+            'id_pemeriksaan' => Pemeriksaan::factory()->create(['id_pasien' => $pasienB->id])->id,
+            'status_booking' => 'selesai',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'    => $pem2->id,
+            'tanggal_dikirim' => '2026-10-15',
         ]);
 
         // Act 1: Filter by search
@@ -201,18 +227,14 @@ class LaporanPemesananExportTest extends TestCase
     public function test_collection_filters_with_boundary_dates(): void
     {
         // Arrange
-        $pemYesterday = Pemesanan::factory()->create([
-            'tanggal_dikirim'  => '2026-10-14',
-            'status_pemesanan' => 'dalam_proses',
-        ]);
-        $pemTargetDay = Pemesanan::factory()->create([
-            'tanggal_dikirim'  => '2026-10-15',
-            'status_pemesanan' => 'dalam_proses',
-        ]);
-        $pemTomorrow = Pemesanan::factory()->create([
-            'tanggal_dikirim'  => '2026-10-16',
-            'status_pemesanan' => 'dalam_proses',
-        ]);
+        $pemYesterday = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create(['id_pemesanan' => $pemYesterday->id, 'tanggal_dikirim' => '2026-10-14']);
+
+        $pemTargetDay = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create(['id_pemesanan' => $pemTargetDay->id, 'tanggal_dikirim' => '2026-10-15']);
+
+        $pemTomorrow = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create(['id_pemesanan' => $pemTomorrow->id, 'tanggal_dikirim' => '2026-10-16']);
 
         // Act: dari == sampai on 2026-10-15
         $export = new LaporanPemesananExport(dari: '2026-10-15', sampai: '2026-10-15');
@@ -230,10 +252,8 @@ class LaporanPemesananExportTest extends TestCase
      */
     public function test_collection_returns_empty_when_no_match(): void
     {
-        Pemesanan::factory()->create([
-            'tanggal_dikirim'  => '2026-10-15',
-            'status_pemesanan' => 'dalam_proses',
-        ]);
+        $pem = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        PesananLab::factory()->create(['id_pemesanan' => $pem->id, 'tanggal_dikirim' => '2026-10-15']);
 
         $export = new LaporanPemesananExport(search: 'KataKunciYangPastiTidakAdaDiDatabase999');
         $collection = $export->collection();
@@ -248,17 +268,41 @@ class LaporanPemesananExportTest extends TestCase
     public function test_export_verifies_exact_rows_and_financial_totals(): void
     {
         // Arrange
+        $gigi1 = JenisGigi::factory()->create(['estimasi_biaya' => 500000]);
+        $gigi2 = JenisGigi::factory()->create(['estimasi_biaya' => 800000]);
+
         $pem1 = Pemesanan::factory()->create([
-            'tanggal_dikirim'  => '2026-10-20',
-            'biaya_lab'        => 150000,
+            'biaya_pemasangan' => 100000,
+            'diskon'           => 0,
             'harga_pasien'     => 600000,
-            'status_pemesanan' => 'dalam_proses',
+            'status_booking'   => 'proses_lab',
         ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'    => $pem1->id,
+            'tanggal_dikirim' => '2026-10-20',
+            'biaya_lab'       => 150000,
+        ]);
+        PemesananItem::create([
+            'id_pemesanan'      => $pem1->id,
+            'id_jenis_gigi'     => $gigi1->id,
+            'harga_jual_pasien' => 500000,
+        ]);
+
         $pem2 = Pemesanan::factory()->create([
-            'tanggal_dikirim'  => '2026-10-21',
-            'biaya_lab'        => 250000,
+            'biaya_pemasangan' => 100000,
+            'diskon'           => 0,
             'harga_pasien'     => 900000,
-            'status_pemesanan' => 'selesai',
+            'status_booking'   => 'selesai',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'    => $pem2->id,
+            'tanggal_dikirim' => '2026-10-21',
+            'biaya_lab'       => 250000,
+        ]);
+        PemesananItem::create([
+            'id_pemesanan'      => $pem2->id,
+            'id_jenis_gigi'     => $gigi2->id,
+            'harga_jual_pasien' => 800000,
         ]);
 
         $export = new LaporanPemesananExport(dari: '2026-10-20', sampai: '2026-10-21');
@@ -266,18 +310,22 @@ class LaporanPemesananExportTest extends TestCase
 
         // Assert count and financial sums
         self::assertCount(2, $collection);
-        $totalNominal = $collection->sum(fn ($item) => (float) $item->getRawOriginal('harga_pasien'));
-        self::assertEquals(1500000.0, $totalNominal);
 
         // Map rows and assert each column matches
         $row1 = $export->map($collection->firstWhere('id', $pem1->id));
-        self::assertEquals(150000.0, $row1[9]); // biaya lab
-        self::assertEquals(600000.0, $row1[10]); // harga pasien
-        self::assertSame('Belum Tiba', $row1[11]); // status label
+        self::assertEquals(500000.0, $row1[9]);  // harga gigi
+        self::assertEquals(100000.0, $row1[10]); // biaya pemasangan
+        self::assertEquals(600000.0, $row1[12]); // total harga pasien
+        self::assertEquals(150000.0, $row1[13]); // biaya lab
+        self::assertSame('Proses Lab', $row1[16]); // status label
 
         $row2 = $export->map($collection->firstWhere('id', $pem2->id));
-        self::assertEquals(250000.0, $row2[9]);
-        self::assertEquals(900000.0, $row2[10]);
-        self::assertSame('Selesai', $row2[11]);
+        self::assertEquals(800000.0, $row2[9]);
+        self::assertEquals(100000.0, $row2[10]);
+        self::assertEquals(900000.0, $row2[12]);
+        self::assertEquals(250000.0, $row2[13]);
+        self::assertSame('Selesai', $row2[16]);
+
+        self::assertEquals(1500000.0, $row1[12] + $row2[12]);
     }
 }
