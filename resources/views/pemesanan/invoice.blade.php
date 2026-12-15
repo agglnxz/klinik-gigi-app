@@ -26,17 +26,16 @@
             margin: 0;
             padding: 32px 16px;
             font-size: 8px;
+            min-height: 100vh;
         }
 
         .lembar-invoice {
-            width: 148mm;
-            /* Ukuran A6 Landscape (1/4 A4) */
-            min-height: 105mm;
+            width: 100%;
+            max-width: 1100px;
             margin: 0 auto;
             background: #ffffff;
-            padding: 8mm;
-            /* Padding dikecilkan agar muat */
-            border-radius: 8px;
+            padding: 32px;
+            border-radius: 12px;
             box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08);
         }
 
@@ -139,6 +138,11 @@
             border-collapse: collapse;
             margin-bottom: 20px;
             font-size: 11.5px;
+        }
+
+        .tabel-item-wrap {
+            max-width: 100%;
+            overflow-x: auto;
         }
 
         table.tabel-item thead th {
@@ -255,7 +259,8 @@
 
         /* Toolbar aksi hanya tampil di layar, tidak pernah ikut tercetak */
         .toolbar-aksi {
-            width: 210mm;
+            width: 100%;
+            max-width: 1100px;
             margin: 0 auto 14px;
             display: flex;
             justify-content: flex-end;
@@ -294,6 +299,58 @@
             background: #d1d5db;
         }
 
+        @media (max-width: 640px) {
+            body {
+                padding: 12px 8px;
+                font-size: 10px;
+            }
+
+            .lembar-invoice {
+                padding: 20px 14px;
+                border-radius: 8px;
+            }
+
+            .toolbar-aksi {
+                flex-direction: column-reverse;
+            }
+
+            .toolbar-aksi button,
+            .toolbar-aksi a {
+                justify-content: center;
+                width: 100%;
+                min-height: 44px;
+            }
+
+            .header-klinik {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 16px;
+            }
+
+            .header-klinik .identitas {
+                align-items: flex-start;
+            }
+
+            .header-klinik .label-invoice {
+                text-align: left;
+            }
+
+            .grid-info {
+                grid-template-columns: 1fr;
+                gap: 12px;
+            }
+
+            .kotak-info {
+                padding: 12px;
+            }
+
+            .footer-invoice {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 12px;
+            }
+        }
+
         /* ==========================================================
            MODE CETAK: sembunyikan toolbar & isolasi dokumen faktur
            dari elemen non-cetak, samakan ukuran fisik ke A4.
@@ -313,7 +370,7 @@
 
             .lembar-invoice {
                 width: auto;
-                min-height: 0;
+                max-width: none;
                 margin: 0;
                 padding: 0;
                 border-radius: 0;
@@ -353,6 +410,7 @@
                 <h2>INVOICE</h2>
                 <p>No. {{ $data->no_pemesanan }}</p>
                 <p>Dicetak: {{ \Carbon\Carbon::now()->translatedFormat('d F Y, H:i') }} WIB</p>
+                <p>Nama Admin: {{ Auth::user()->name }}</p>
             </div>
         </div>
 
@@ -406,41 +464,43 @@
         </div>
 
         {{-- RINCIAN PRODUK / TINDAKAN PROTESA GIGI --}}
-        <table class="tabel-item">
-            <thead>
-                <tr>
-                    <th style="width:32px;">No</th>
-                    <th>Jenis Protesa Gigi</th>
-                    <th class="text-center" style="width:90px;">Jumlah</th>
-                    <th class="text-right" style="width:130px;">Harga Satuan</th>
-                    <th class="text-right" style="width:140px;">Subtotal</th>
-                </tr>
-            </thead>
-            <tbody>
-                @php $totalAcuan = 0; @endphp
-                @forelse($groupedItems as $namaJenis => $items)
-                @php
-                $hargaSatuan = $items->first()->harga_jual_pasien ?? (optional($items->first()->jenisGigi)->estimasi_biaya ?? 0);
-                $jumlah = $items->count();
-                $subtotal = $hargaSatuan * $jumlah;
-                $totalAcuan += $subtotal;
-                @endphp
-                <tr>
-                    <td>{{ $loop->iteration }}</td>
-                    <td>{{ $namaJenis }}</td>
-                    <td class="text-center">{{ $jumlah }}</td>
-                    <td class="text-right">Rp {{ number_format($hargaSatuan, 0, ',', '.') }}</td>
-                    <td class="text-right">Rp {{ number_format($subtotal, 0, ',', '.') }}</td>
-                </tr>
-                @empty
-                <tr>
-                    <td colspan="5" style="text-align:center; color:#9ca3af; font-style:italic;">
-                        Tidak ada item gigi tercatat pada pemesanan ini.
-                    </td>
-                </tr>
-                @endforelse
-            </tbody>
-        </table>
+        <div class="tabel-item-wrap">
+            <table class="tabel-item">
+                <thead>
+                    <tr>
+                        <th style="width:32px;">No</th>
+                        <th>Jenis Protesa Gigi</th>
+                        <th class="text-center" style="width:90px;">Jumlah</th>
+                        <th class="text-right" style="width:130px;">Harga Satuan</th>
+                        <th class="text-right" style="width:140px;">Subtotal</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @php $totalAcuan = 0; @endphp
+                    @forelse($groupedItems as $namaJenis => $items)
+                    @php
+                    $hargaSatuan = $items->first()->harga_jual_pasien ?? (optional($items->first()->jenisGigi)->estimasi_biaya ?? 0);
+                    $jumlah = $items->count();
+                    $subtotal = $hargaSatuan * $jumlah;
+                    $totalAcuan += $subtotal;
+                    @endphp
+                    <tr>
+                        <td>{{ $loop->iteration }}</td>
+                        <td>{{ $namaJenis }}</td>
+                        <td class="text-center">{{ $jumlah }}</td>
+                        <td class="text-right">Rp {{ number_format($hargaSatuan, 0, ',', '.') }}</td>
+                        <td class="text-right">Rp {{ number_format($subtotal, 0, ',', '.') }}</td>
+                    </tr>
+                    @empty
+                    <tr>
+                        <td colspan="5" style="text-align:center; color:#9ca3af; font-style:italic;">
+                            Tidak ada item gigi tercatat pada pemesanan ini.
+                        </td>
+                    </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
 
         {{-- RINGKASAN PEMBAYARAN PASIEN --}}
         <div class="ringkasan-bayar">
@@ -485,10 +545,6 @@
                 dihasilkan otomatis oleh sistem Klinik Winardi. Simpan invoice ini sebagai
                 arsip pembayaran Anda.
             </p>
-            <div class="ttd">
-                <p>Hormat kami,</p>
-                <p class="garis">Admin Klinik Winardi</p>
-            </div>
         </div>
     </div>
 </body>
