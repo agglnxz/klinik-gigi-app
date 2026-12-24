@@ -128,7 +128,7 @@
                                 <div
                                     class="w-10 h-10 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center font-bold text-xs uppercase">
                                     {{ collect(explode(' ', trim($item->nama)))->filter()->take(2)->map(fn($kata) => mb_substr($kata, 0, 1))->implode('') }}
-                                </div>
+                                </div> 
                                 <div>
                                     <p class="font-bold text-gray-800">{{ $item->nama }}</p>
                                     {{-- <p class="text-[10px] text-gray-400">Terakhir periksa: 10 April 2026</p> --}}

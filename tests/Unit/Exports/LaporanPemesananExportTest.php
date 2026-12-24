@@ -3,6 +3,7 @@
 namespace Tests\Unit\Exports;
 
 use App\Exports\LaporanPemesananExport;
+use App\Models\Dokter;
 use App\Models\JenisGigi;
 use App\Models\Laboratorium;
 use App\Models\Pasien;
@@ -327,5 +328,76 @@ class LaporanPemesananExportTest extends TestCase
         self::assertSame('Selesai', $row2[16]);
 
         self::assertEquals(1500000.0, $row1[12] + $row2[12]);
+    }
+
+    /**
+     * KG-03 Retesting & KG-02 Verification: Excel column M matches stored half-up rounded net price & column P shows tanggal_pelunasan.
+     */
+    public function test_export_matches_stored_half_up_rounding_and_includes_tanggal_pelunasan(): void
+    {
+        $gigi = JenisGigi::factory()->create(['estimasi_biaya' => 450005]);
+
+        // Subtotal 450.005 + 50.000 = 500.005; diskon 10% = 50.000,5 -> 500.005 - 50.000,5 = 450.004,5 -> round = 450.005
+        $pemesanan = Pemesanan::factory()->create([
+            'no_pemesanan'        => 'QA-102',
+            'biaya_pemasangan'    => 50000,
+            'diskon'              => 10,
+            'harga_pasien'        => 450005,
+            'status_bayar_pasien' => 'sudah_lunas',
+            'tanggal_pelunasan'   => '2026-12-02',
+            'status_booking'      => 'siap_pasang',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'    => $pemesanan->id,
+            'tanggal_dikirim' => '2026-12-02',
+            'tanggal_tiba'    => '2026-12-04',
+        ]);
+        PemesananItem::create([
+            'id_pemesanan'      => $pemesanan->id,
+            'id_jenis_gigi'     => $gigi->id,
+            'harga_jual_pasien' => 450005,
+        ]);
+
+        $pemesanan->load(['pemeriksaan.pasien', 'pesananLab.lab', 'items.jenisGigi']);
+        $export = new LaporanPemesananExport();
+        $row = $export->map($pemesanan);
+
+        self::assertEquals(450005.0, $row[12]); // Kolom M: harus tepat 450005 (bukan 450004)
+        self::assertSame('Sudah Lunas', $row[14]); // Kolom O
+        self::assertSame('02/12/2026', $row[15]);  // Kolom P: Tanggal Pelunasan
+    }
+
+    /**
+     * KG-06 Retesting & Regression: Search filters by doctor name as well as patient and lab names.
+     */
+    public function test_collection_search_filters_by_dokter_name(): void
+    {
+        $dokter = Dokter::factory()->create(['nama' => 'drg. Zafira1']);
+        $pasien = Pasien::factory()->create(['nama' => 'Pasien Uji 1']);
+        $lab1 = Laboratorium::factory()->create(['nama_lab' => 'Lab Uji 1']);
+        $lab2 = Laboratorium::factory()->create(['nama_lab' => 'Lab Uji 2']);
+
+        $pem1 = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'QA-101',
+            'id_pemeriksaan' => Pemeriksaan::factory()->create(['id_pasien' => $pasien->id, 'id_dokter' => $dokter->id])->id,
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create(['id_pemesanan' => $pem1->id, 'id_lab' => $lab1->id]);
+
+        $pem2 = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'QA-102',
+            'status_booking' => 'siap_pasang',
+        ]);
+        PesananLab::factory()->create(['id_pemesanan' => $pem2->id, 'id_lab' => $lab2->id]);
+
+        // Search by doctor name
+        $resDokter = (new LaporanPemesananExport(search: 'Zafira1'))->collection();
+        self::assertCount(1, $resDokter);
+        self::assertTrue($resDokter->contains('id', $pem1->id));
+
+        // Search by lab name
+        $resLab = (new LaporanPemesananExport(search: 'Lab Uji 2'))->collection();
+        self::assertCount(1, $resLab);
+        self::assertTrue($resLab->contains('id', $pem2->id));
     }
 }

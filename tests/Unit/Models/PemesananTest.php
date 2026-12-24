@@ -8,6 +8,7 @@ use App\Models\Pemesanan;
 use App\Models\PemesananItem;
 use App\Models\PesananLab;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -61,6 +62,7 @@ class PemesananTest extends TestCase
     public function test_pemesanan_has_many_items(): void
     {
         // Arrange
+        /** @var Pemesanan $pemesanan */
         $pemesanan = Pemesanan::factory()->create();
         $gigi1 = \App\Models\JenisGigi::factory()->create();
         $gigi2 = \App\Models\JenisGigi::factory()->create();
@@ -77,6 +79,7 @@ class PemesananTest extends TestCase
         ]);
 
         // Act
+        /** @var Collection<int, PemesananItem> $items */
         $items = $pemesanan->items;
 
         // Assert
@@ -175,6 +178,7 @@ class PemesananTest extends TestCase
     public function test_pemesanan_supports_soft_deletes(): void
     {
         // Arrange
+        /** @var Pemesanan $pemesanan */
         $pemesanan = Pemesanan::factory()->create();
         $id = $pemesanan->id;
 
@@ -185,5 +189,35 @@ class PemesananTest extends TestCase
         self::assertSoftDeleted('pemesanan', ['id' => $id]);
         self::assertNull(Pemesanan::find($id));
         self::assertNotNull(Pemesanan::withTrashed()->find($id));
+    }
+
+    /**
+     * KG-04 Retesting & Regression: Accessor total_tagihan_pasien returns stored net harga_pasien without recalculating.
+     */
+    public function test_accessor_total_tagihan_pasien_returns_stored_net_amount(): void
+    {
+        // Case 1: With installation fee & 10% discount (KG-04 exact scenario)
+        $orderDiscounted = Pemesanan::factory()->create([
+            'harga_pasien'     => 450005,
+            'biaya_pemasangan' => 50000,
+            'diskon'           => 10,
+        ]);
+        self::assertEquals(450005.0, $orderDiscounted->total_tagihan_pasien);
+
+        // Case 2: Regression without installation fee and without discount
+        $orderPlain = Pemesanan::factory()->create([
+            'harga_pasien'     => 500000,
+            'biaya_pemasangan' => 0,
+            'diskon'           => 0,
+        ]);
+        self::assertEquals(500000.0, $orderPlain->total_tagihan_pasien);
+
+        // Case 3: Regression with 100% discount
+        $orderFree = Pemesanan::factory()->create([
+            'harga_pasien'     => 0,
+            'biaya_pemasangan' => 100000,
+            'diskon'           => 100,
+        ]);
+        self::assertEquals(0.0, $orderFree->total_tagihan_pasien);
     }
 }

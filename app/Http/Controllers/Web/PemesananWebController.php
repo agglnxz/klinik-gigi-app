@@ -203,13 +203,15 @@ class PemesananWebController extends Controller
             $hargaPasien   = max(0, round($subtotal - $nominalDiskon));
 
             // 4. Simpan pemesanan pasien (status default: 'pending')
+            $statusBayarPasien = $request->input('status_bayar_pasien', 'belum_lunas');
             $pemesanan = Pemesanan::create([
                 'no_pemesanan'        => $request->no_pemesanan,
                 'id_pemeriksaan'      => $request->id_pemeriksaan,
                 'harga_pasien'        => $hargaPasien,
                 'diskon'              => $diskonPersen,
                 'biaya_pemasangan'    => $biayaPemasangan,
-                'status_bayar_pasien' => $request->input('status_bayar_pasien', 'belum_lunas'),
+                'status_bayar_pasien' => $statusBayarPasien,
+                'tanggal_pelunasan'   => $statusBayarPasien === 'sudah_lunas' ? now()->toDateString() : null,
                 'status_booking'      => 'pending',
             ]);
 
@@ -253,8 +255,11 @@ class PemesananWebController extends Controller
             'status_bayar_pasien' => 'sometimes|in:belum_lunas,sudah_lunas',
         ]);
 
+        $effectiveStatusBooking = $request->input('status_booking', $pemesanan->status_booking);
+        $effectiveStatusBayar   = $request->input('status_bayar_pasien', $pemesanan->status_bayar_pasien);
+
         // 🔴 VALIDASI KETAT STATUS 'SIAP PASANG' & 'SELESAI'
-        if (in_array($request->input('status_booking'), ['siap_pasang', 'selesai'])) {
+        if (in_array($effectiveStatusBooking, ['siap_pasang', 'selesai'])) {
             $errors = [];
 
             // Syarat 1: Gigi harus sudah tiba dari lab ("Tandai Telah Tiba" harus sudah dipencet)
@@ -262,12 +267,9 @@ class PemesananWebController extends Controller
                 $errors['status_booking'] = 'Aksi Ditolak: Gigi belum tiba dari Lab. Silakan klik "Tandai Telah Tiba" pada menu Pesanan Lab terlebih dahulu.';
             }
 
-            // Syarat 2: Pembayaran pasien harus sudah lunas (Khusus jika status diubah ke 'selesai')
-            if ($request->input('status_booking') === 'selesai') {
-                $statusBayar = $request->input('status_bayar_pasien', $pemesanan->status_bayar_pasien);
-                if ($statusBayar !== 'sudah_lunas') {
-                    $errors['status_bayar_pasien'] = 'Pembayaran pasien belum lunas.';
-                }
+            // Syarat 2: Pembayaran pasien harus sudah lunas (untuk status 'selesai', baik saat menyelesaikan maupun saat mengubah status bayar)
+            if ($effectiveStatusBooking === 'selesai' && $effectiveStatusBayar !== 'sudah_lunas') {
+                $errors['status_bayar_pasien'] = 'Pembayaran pasien belum lunas. Pesanan berstatus Selesai tidak dapat menggunakan status Belum Lunas.';
             }
 
             // Lempar exception otomatis
@@ -278,9 +280,14 @@ class PemesananWebController extends Controller
 
         DB::beginTransaction();
         try {
-            $pemesanan->update(
-                $request->only(['status_booking', 'status_bayar_pasien'])
-            );
+            $updateData = $request->only(['status_booking', 'status_bayar_pasien']);
+            if ($request->has('status_bayar_pasien')) {
+                $updateData['tanggal_pelunasan'] = $effectiveStatusBayar === 'sudah_lunas'
+                    ? ($pemesanan->tanggal_pelunasan ?? now()->toDateString())
+                    : null;
+            }
+
+            $pemesanan->update($updateData);
 
             // Bersihkan notifikasi jika pesanan sudah selesai
             if ($pemesanan->status_booking === 'selesai') {
@@ -370,6 +377,10 @@ class PemesananWebController extends Controller
             $nominalDiskon = $subtotal * ($diskonPersen / 100);
             $hargaPasien   = max(0, round($subtotal - $nominalDiskon));
 
+            $tanggalPelunasan = $request->status_bayar_pasien === 'sudah_lunas'
+                ? ($pemesanan->tanggal_pelunasan ?? now()->toDateString())
+                : null;
+
             $pemesanan->update([
                 'no_pemesanan'        => $request->no_pemesanan,
                 'id_pemeriksaan'      => $request->id_pemeriksaan,
@@ -377,6 +388,7 @@ class PemesananWebController extends Controller
                 'biaya_pemasangan'    => $biayaPemasangan,
                 'diskon'              => $diskonPersen,
                 'status_bayar_pasien' => $request->status_bayar_pasien,
+                'tanggal_pelunasan'   => $tanggalPelunasan,
                 'status_booking'      => $request->status_booking,
             ]);
 
