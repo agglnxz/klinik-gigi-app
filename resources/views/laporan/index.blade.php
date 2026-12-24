@@ -725,9 +725,13 @@
                     if (dari && row.tgl < dari) return false;
                     if (sampai && row.tgl > sampai) return false;
                     if (status && row.status !== status) return false;
-                    if (cari && !(row.pasien.toLowerCase().includes(cari) || row.laboratorium.toLowerCase().includes(
-                                cari) ||
-                            row.jenis.toLowerCase().includes(cari)))
+                    if (cari && !(
+                        (row.pasien || '').toLowerCase().includes(cari) ||
+                        (row.dokter || '').toLowerCase().includes(cari) ||
+                        (row.laboratorium || '').toLowerCase().includes(cari) ||
+                        (row.jenis || '').toLowerCase().includes(cari) ||
+                        (row.no || '').toLowerCase().includes(cari)
+                    ))
                         return false;
                     return true;
                 });
@@ -767,8 +771,7 @@
                 }
 
                 document.getElementById('sumTotal').textContent = rows.length;
-                document.getElementById('sumSelesai').textContent = rows.filter(r => r.status === "selesai" || r.status ===
-                    "siap_pasang").length;
+                document.getElementById('sumSelesai').textContent = rows.filter(r => r.status === "selesai").length;
                 document.getElementById('sumProses').textContent = rows.filter(r => r.status === "proses_lab" || r.status === "pending").length;
                 document.getElementById('printedCount').textContent = rows.length;
 

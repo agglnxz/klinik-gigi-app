@@ -25,6 +25,7 @@ class Pemesanan extends Model
         'diskon',
         'biaya_pemasangan',
         'status_bayar_pasien',
+        'tanggal_pelunasan',
         'status_booking',
     ];
 
@@ -32,6 +33,7 @@ class Pemesanan extends Model
         'harga_pasien' => 'decimal:2',
         'diskon' => 'decimal:2',
         'biaya_pemasangan' => 'decimal:2',
+        'tanggal_pelunasan' => 'date',
     ];
 
     /**
@@ -97,11 +99,10 @@ class Pemesanan extends Model
     }
 
     /**
-     * ACCESSOR: Menghitung total tagihan bersih ke pasien
-     * Formula: (Harga Gigi + Biaya Pasang) - Diskon
+     * ACCESSOR: Mengembalikan total tagihan bersih yang sudah tersimpan untuk pasien.
      */
     public function getTotalTagihanPasienAttribute(): float
     {
-        return (float) (($this->harga_pasien + $this->biaya_pemasangan) - $this->diskon);
+        return (float) ($this->harga_pasien ?? 0);
     }
 }

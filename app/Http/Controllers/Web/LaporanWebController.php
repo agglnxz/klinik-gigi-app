@@ -28,6 +28,7 @@ class LaporanWebController extends Controller
         // Mengambil data pemesanan beserta relasinya
         $pesanan = Pemesanan::with([
             'pemeriksaan.pasien',
+            'pemeriksaan.dokter',
             'pesananLab.lab',
             'items.jenisGigi'
         ])
@@ -47,6 +48,9 @@ class LaporanWebController extends Controller
 
                 'pasien' => $item->pemeriksaan->pasien->nama
                     ?? 'Pasien Terhapus',
+
+                'dokter' => $item->pemeriksaan->dokter->nama
+                    ?? '-',
 
                 'jenis' => $item->items
                     ->pluck('jenisGigi.nama_jenis')

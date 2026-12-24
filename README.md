@@ -40,7 +40,7 @@ Pastikan perangkat Anda sudah terinstal:
 ### 2. Kloning Repositori
 Jika repositori diatur dengan visibilitas **Private**, pastikan Anda sudah melakukan konfigurasi SSH Key atau menggunakan Personal Access Token (PAT) saat melakukan kloning:
 ```bash
-git clone [https://github.com/username/klinik-gigi-app.git](https://github.com/username/klinik-gigi-app.git)
+git clone https://github.com/agglnxz/klinik-gigi-app.git
 cd klinik-gigi-app
 ```
 ### 3. Instalasi Dependensi

@@ -116,4 +116,29 @@ class PemesananTest extends TestCase
         $response->assertStatus(403);
     }
 
+    #[Test]
+    public function admin_cannot_revert_payment_to_unpaid_when_order_is_selesai(): void
+    {
+        $admin = $this->admin();
+        $pemesanan = Pemesanan::factory()->create([
+            'status_booking'      => 'selesai',
+            'status_bayar_pasien' => 'sudah_lunas',
+            'tanggal_pelunasan'   => '2026-12-20',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => '2026-12-19',
+        ]);
+
+        $response = $this->actingAs($admin)->patch("/pemesanan/{$pemesanan->id}/update-status", [
+            'status_bayar_pasien' => 'belum_lunas',
+        ]);
+
+        $response->assertSessionHasErrors('status_bayar_pasien');
+        $this->assertDatabaseHas('pemesanan', [
+            'id'                  => $pemesanan->id,
+            'status_booking'      => 'selesai',
+            'status_bayar_pasien' => 'sudah_lunas',
+        ]);
+    }
 }

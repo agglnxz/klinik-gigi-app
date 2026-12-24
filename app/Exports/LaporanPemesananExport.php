@@ -48,6 +48,7 @@ class LaporanPemesananExport implements
 
         $query = Pemesanan::with([
             'pemeriksaan.pasien',
+            'pemeriksaan.dokter',
             'pesananLab.lab',
             'items.jenisGigi',
         ])
@@ -75,6 +76,9 @@ class LaporanPemesananExport implements
 
             $q->where(function ($query) use ($search) {
                 $query->whereHas('pemeriksaan.pasien', function ($q) use ($search) {
+                    $q->where('nama', 'like', $search);
+                })
+                ->orWhereHas('pemeriksaan.dokter', function ($q) use ($search) {
                     $q->where('nama', 'like', $search);
                 })
                 ->orWhereHas('pesananLab.lab', function ($q) use ($search) {
@@ -160,10 +164,12 @@ class LaporanPemesananExport implements
 
         $subtotal = $hargaGigi + $biayaPemasangan;
 
-        // Nominal diskon digunakan untuk menghitung total harga
-        $nominalDiskon = round($subtotal * ($diskonPersen / 100));
+        // Gunakan harga_pasien bersih tersimpan; jika null, hitung dengan pembulatan identik PemesananWebController
+        $totalHarga = $pemesanan->harga_pasien !== null
+            ? (float) $pemesanan->harga_pasien
+            : max(0, round($subtotal - ($subtotal * ($diskonPersen / 100))));
 
-        $totalHarga = max(0, $subtotal - $nominalDiskon);
+        $nominalDiskon = max(0, $subtotal - $totalHarga);
 
         return [
             'harga_gigi'       => $hargaGigi,
@@ -593,14 +599,7 @@ class LaporanPemesananExport implements
                 });
 
                 $totalHarga = $data->sum(function ($item) {
-                    $subtotal = (float) $item->items->sum('harga_jual_pasien')
-                        + (float) ($item->biaya_pemasangan ?? 0);
-
-                    $diskonNominal = round(
-                        $subtotal * ((float) ($item->diskon ?? 0) / 100)
-                    );
-
-                    return max(0, $subtotal - $diskonNominal);
+                    return $this->hitungKeuangan($item)['total_harga'];
                 });
 
                 $totalBiayaLab = $data->sum(function ($item) {

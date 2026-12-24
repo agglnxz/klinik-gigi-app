@@ -353,7 +353,7 @@ class PemesananWebControllerTest extends TestCase
             'no_pemesanan'        => 'PSN-INV-999',
             'biaya_pemasangan'    => 150000,
             'diskon'              => 10,
-            'harga_pasien'        => 1500000,
+            'harga_pasien'        => 1485000,
             'status_bayar_pasien' => 'sudah_lunas',
             'status_booking'      => 'siap_pasang',
         ]);
@@ -390,7 +390,7 @@ class PemesananWebControllerTest extends TestCase
         self::assertEquals(1500000.0, $data['totalItemGigi']);
         self::assertEquals(150000.0, $data['biayaPemasangan']);
         self::assertEquals(10.0, $data['diskon']);
-        self::assertEquals(1649990.0, $data['totalTagihan']);
+        self::assertEquals(1485000.0, $data['totalTagihan']);
         self::assertSame('sudah_lunas', $orderData->status_bayar_pasien);
         self::assertSame('siap_pasang', $orderData->status_booking);
 
@@ -783,5 +783,142 @@ class PemesananWebControllerTest extends TestCase
         self::assertInstanceOf(RedirectResponse::class, $response);
         self::assertSame(route('pemesanan.index'), $response->getTargetUrl());
         self::assertTrue(session()->has('error'));
+    }
+
+    /**
+     * KG-01 Retesting: Completed order cannot have payment reverted to belum_lunas.
+     */
+    public function test_update_status_rejects_reverting_payment_to_unpaid_when_already_completed(): void
+    {
+        $pemesanan = Pemesanan::factory()->create([
+            'status_booking'      => 'selesai',
+            'status_bayar_pasien' => 'sudah_lunas',
+            'tanggal_pelunasan'   => '2026-12-20',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => '2026-12-19',
+        ]);
+
+        $request = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+            'status_bayar_pasien' => 'belum_lunas',
+        ]);
+        $request->setLaravelSession(app('session.store'));
+
+        $controller = new PemesananWebController();
+
+        try {
+            $controller->updateStatus($request, $pemesanan->id);
+            self::fail('Expected ValidationException when reverting payment on completed order');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('status_bayar_pasien', $e->errors());
+        }
+
+        $pemesanan->refresh();
+        self::assertSame('selesai', $pemesanan->status_booking);
+        self::assertSame('sudah_lunas', $pemesanan->status_bayar_pasien);
+    }
+
+    /**
+     * KG-01 Regression: Completing order when arrived but unpaid is rejected, and succeeds once arrived and paid.
+     */
+    public function test_update_status_enforces_paid_and_arrived_rules_for_selesai(): void
+    {
+        $pemesanan = Pemesanan::factory()->create([
+            'status_booking'      => 'siap_pasang',
+            'status_bayar_pasien' => 'belum_lunas',
+            'tanggal_pelunasan'   => null,
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => '2026-12-19',
+        ]);
+
+        $controller = new PemesananWebController();
+
+        // Arrived but belum_lunas -> rejected
+        $failReq = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+            'status_booking' => 'selesai',
+        ]);
+        $failReq->setLaravelSession(app('session.store'));
+
+        try {
+            $controller->updateStatus($failReq, $pemesanan->id);
+            self::fail('Expected ValidationException for unpaid order transitioning to selesai');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('status_bayar_pasien', $e->errors());
+        }
+
+        // Arrived AND sudah_lunas -> succeeds
+        $okReq = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+            'status_booking'      => 'selesai',
+            'status_bayar_pasien' => 'sudah_lunas',
+        ]);
+        $okReq->setLaravelSession(app('session.store'));
+        $response = $controller->updateStatus($okReq, $pemesanan->id);
+
+        self::assertInstanceOf(RedirectResponse::class, $response);
+        $pemesanan->refresh();
+        self::assertSame('selesai', $pemesanan->status_booking);
+        self::assertSame('sudah_lunas', $pemesanan->status_bayar_pasien);
+        self::assertNotNull($pemesanan->tanggal_pelunasan);
+    }
+
+    /**
+     * KG-02 Retesting & Regression: Records tanggal_pelunasan on first payment and preserves it across subsequent edits.
+     */
+    public function test_tanggal_pelunasan_is_recorded_when_paid_and_preserved_on_later_edits(): void
+    {
+        try {
+            \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-20 10:00:00'));
+
+            // New unpaid booking -> tanggal_pelunasan null
+            $pemesanan = Pemesanan::factory()->create([
+                'status_booking'      => 'siap_pasang',
+                'status_bayar_pasien' => 'belum_lunas',
+                'tanggal_pelunasan'   => null,
+            ]);
+            PesananLab::factory()->create([
+                'id_pemesanan' => $pemesanan->id,
+                'tanggal_tiba' => '2026-12-19',
+            ]);
+            self::assertNull($pemesanan->tanggal_pelunasan);
+
+            $controller = new PemesananWebController();
+
+            // Mark paid on 2026-12-20
+            $payReq = Request::create("/pemesanan/{$pemesanan->id}/update-status", 'PATCH', [
+                'status_bayar_pasien' => 'sudah_lunas',
+            ]);
+            $payReq->setLaravelSession(app('session.store'));
+            $controller->updateStatus($payReq, $pemesanan->id);
+
+            $pemesanan->refresh();
+            self::assertSame('sudah_lunas', $pemesanan->status_bayar_pasien);
+            self::assertSame('2026-12-20', $pemesanan->tanggal_pelunasan->toDateString());
+
+            // Edit other details by Direktur next day (2026-12-21) -> original tanggal_pelunasan must stay 2026-12-20
+            \Carbon\Carbon::setTestNow(\Carbon\Carbon::parse('2026-12-21 14:00:00'));
+            $direktur = User::factory()->create(['role' => 'Direktur']);
+            Auth::login($direktur);
+            $gigi = JenisGigi::factory()->create(['estimasi_biaya' => 500000]);
+
+            $editReq = Request::create("/pemesanan/{$pemesanan->id}", 'PUT', [
+                'no_pemesanan'        => $pemesanan->no_pemesanan,
+                'id_pemeriksaan'      => $pemesanan->id_pemeriksaan,
+                'biaya_pemasangan'    => '50000',
+                'diskon'              => 0,
+                'status_bayar_pasien' => 'sudah_lunas',
+                'status_booking'      => 'selesai',
+                'items'               => [$gigi->id],
+            ]);
+            $editReq->setLaravelSession(app('session.store'));
+            $controller->update($editReq, $pemesanan->id);
+
+            $pemesanan->refresh();
+            self::assertSame('2026-12-20', $pemesanan->tanggal_pelunasan->toDateString());
+        } finally {
+            \Carbon\Carbon::setTestNow(null);
+        }
     }
 }
