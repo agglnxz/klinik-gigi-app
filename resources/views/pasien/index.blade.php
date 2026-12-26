@@ -167,7 +167,10 @@
                                 </a>
 
                                 <button type="button"
-                                    @click="$dispatch('buka-modal-hapus', { id: '{{ $item->id }}', nama: '{{ $item->nama }}', tabel: 'pasien' })"
+                                    data-id="{{ $item->id }}"
+                                    data-nama="{{ $item->nama }}"
+                                    data-tabel="pasien"
+                                    @click="$dispatch('buka-modal-hapus', { id: $el.dataset.id, nama: $el.dataset.nama, tabel: $el.dataset.tabel })"
                                     class="flex items-center px-3 py-1.5 bg-[#d65f5f] text-white text-xs font-bold rounded-md hover:bg-[#b54d4d] cursor-pointer transition shadow-md hover:shadow">
                                     <i class="fa-solid fa-trash mr-1.5"></i> Hapus
                                 </button>

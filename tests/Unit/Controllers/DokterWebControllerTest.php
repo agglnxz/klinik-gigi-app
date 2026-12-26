@@ -196,4 +196,21 @@ class DokterWebControllerTest extends TestCase
         self::assertTrue(session()->has('error'));
         self::assertSame(1, PengajuanHapus::where('nama_tabel', 'dokter')->where('id_referensi', $dokter->id)->count());
     }
+
+    /**
+     * BUG-E2E-01: Dokter names with apostrophes must not break inline Alpine JS handlers.
+     */
+    public function test_index_view_safely_escapes_apostrophes_in_dokter_name_for_alpine(): void
+    {
+        $user = User::factory()->create(['role' => 'Admin']);
+        Auth::login($user);
+        Dokter::factory()->create(['nama' => "drg. Emelie D'Amore"]);
+
+        $view = (new DokterWebController())->index();
+        $html = $view->render();
+
+        self::assertStringNotContainsString("nama: 'drg. Emelie D'Amore'", $html);
+        self::assertStringContainsString('data-nama="drg. Emelie D&#039;Amore"', $html);
+        self::assertStringContainsString('$el.dataset.nama', $html);
+    }
 }

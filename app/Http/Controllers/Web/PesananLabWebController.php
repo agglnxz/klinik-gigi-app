@@ -10,6 +10,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 use Throwable;
 
@@ -82,8 +84,17 @@ class PesananLabWebController extends Controller
      */
     public function create(?int $id_pemesanan = null)
     {
-        // Ambil semua pemesanan pasien yang status booking-nya masih 'pending' (belum dikirim ke lab)
+        if ($id_pemesanan !== null) {
+            $selectedOrder = Pemesanan::with('pesananLab')->find($id_pemesanan);
+            if ($selectedOrder && $selectedOrder->pesananLab) {
+                return redirect()->route('pemesanan.index')
+                    ->with('error', 'Aksi Ditolak: Pemesanan ini sudah memiliki pesanan laboratorium aktif.');
+            }
+        }
+
+        // Ambil semua pemesanan pasien yang masih 'pending' dan belum memiliki pesanan lab aktif
         $pemesanan_pending = Pemesanan::where('status_booking', 'pending')
+            ->whereDoesntHave('pesananLab')
             ->with(['pemeriksaan.pasien', 'items.jenisGigi'])
             ->latest('id')
             ->get();
@@ -106,7 +117,14 @@ class PesananLabWebController extends Controller
             return back()->withInput()->with('error', 'Silakan pilih pemesanan pasien yang hendak dikirim ke lab.');
         }
 
-        $pemesanan = Pemesanan::findOrFail($idPemesanan);
+        $pemesanan = Pemesanan::with('pesananLab')->findOrFail($idPemesanan);
+
+        // KG-07: Cegah pembuatan pesanan lab kedua selama sudah ada pesanan lab aktif untuk booking yang sama
+        if ($pemesanan->pesananLab) {
+            throw ValidationException::withMessages([
+                'id_pemesanan' => 'Pemesanan ini sudah memiliki pesanan laboratorium aktif. Tidak dapat mengirim ke dua laboratorium.',
+            ]);
+        }
 
         // 1. Bersihkan format ribuan pada biaya_lab
         if ($request->has('biaya_lab')) {
@@ -204,10 +222,18 @@ class PesananLabWebController extends Controller
             'id_lab'           => 'required|exists:laboratorium,id',
             'tanggal_dikirim'  => 'required|date',
             'estimasi_selesai' => 'required|date|after_or_equal:tanggal_dikirim',
-            'tanggal_tiba'     => 'nullable|date',
+            'tanggal_tiba'     => 'nullable|date|after_or_equal:tanggal_dikirim',
             'biaya_lab'        => 'required|numeric|min:0',
             'status_bayar_lab' => 'required|in:belum_lunas,sudah_lunas',
         ]);
+
+        // KG-08: Tolak pengosongan tanggal_tiba selama status booking sudah Siap Pasang atau Selesai
+        $bookingStatus = $pesananLab->pemesanan?->status_booking;
+        if (in_array($bookingStatus, ['siap_pasang', 'selesai'], true) && !$request->filled('tanggal_tiba')) {
+            throw ValidationException::withMessages([
+                'tanggal_tiba' => 'Tanggal tiba tidak dapat dikosongkan selama status booking sudah ' . ($bookingStatus === 'selesai' ? 'Selesai' : 'Siap Pasang') . '.',
+            ]);
+        }
 
         DB::beginTransaction();
         try {
@@ -246,6 +272,12 @@ class PesananLabWebController extends Controller
         $pesananLab = PesananLab::with('pemesanan')->findOrFail($id);
 
         $tanggalTiba = $request->input('tanggal_tiba', Carbon::today()->toDateString());
+        $tanggalKirim = Carbon::parse($pesananLab->tanggal_dikirim)->toDateString();
+
+        Validator::make(
+            ['tanggal_tiba' => $tanggalTiba],
+            ['tanggal_tiba' => 'required|date|after_or_equal:' . $tanggalKirim]
+        )->validate();
 
         DB::beginTransaction();
         try {

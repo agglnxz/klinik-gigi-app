@@ -21,6 +21,35 @@
         @endif
     </div>
 
+    {{-- ALERT FEEDBACK & VALIDATION ERRORS --}}
+    @if (session('success'))
+        <div class="p-4 bg-teal-50 border border-teal-200 text-teal-700 rounded-xl text-sm flex items-center shadow-sm">
+            <i class="fa-solid fa-circle-check mr-2 text-base"></i>
+            {{ session('success') }}
+        </div>
+    @endif
+
+    @if (session('error'))
+        <div class="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm flex items-center shadow-sm">
+            <i class="fa-solid fa-circle-exclamation mr-2 text-base"></i>
+            {{ session('error') }}
+        </div>
+    @endif
+
+    @if ($errors->any())
+        <div class="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm shadow-sm">
+            <div class="flex items-center font-bold mb-1">
+                <i class="fa-solid fa-circle-exclamation mr-2 text-base"></i>
+                Perubahan Status Ditolak
+            </div>
+            <ul class="list-disc list-inside space-y-0.5 text-xs">
+                @foreach ($errors->all() as $err)
+                    <li>{{ $err }}</li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
     {{-- STATISTIK WIDGET --}}
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
 
@@ -200,19 +229,20 @@
                             <form action="{{ route('pemesanan.update-status', $item->id) }}" method="POST">
                                 @csrf @method('PATCH')
                                 @php
+                                $hasLabOrder = !is_null($item->pesananLab);
                                 // Cek apakah data pesanan lab ada dan tanggal_tiba sudah terisi
-                                $isTibaDiLab = $item->pesananLab && !is_null($item->pesananLab->tanggal_tiba);
+                                $isTibaDiLab = $hasLabOrder && !is_null($item->pesananLab->tanggal_tiba);
                                 @endphp
 
                                 <select name="status_booking" onchange="this.form.submit()"
                                     class="{{ $color }} px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider cursor-pointer border-none shadow-sm focus:ring-2 focus:ring-teal-500">
 
-                                    <option value="pending" {{ $item->status_booking === 'pending' ? 'selected' : '' }}>
+                                    <option value="pending" {{ $item->status_booking === 'pending' ? 'selected' : '' }} {{ $hasLabOrder ? 'disabled' : '' }}>
                                         PENDING
                                     </option>
 
-                                    <option value="proses_lab" {{ $item->status_booking === 'proses_lab' ? 'selected' : '' }}>
-                                        PROSES LAB
+                                    <option value="proses_lab" {{ $item->status_booking === 'proses_lab' ? 'selected' : '' }} {{ !$hasLabOrder ? 'disabled' : '' }}>
+                                        PROSES LAB {{ !$hasLabOrder ? '(Belum Ke Lab)' : '' }}
                                     </option>
 
                                     {{-- Disable opsi jika belum tiba dari Lab --}}
@@ -236,8 +266,8 @@
                         <td class="px-5 py-4">
                             <div class="flex justify-center items-center gap-1.5 flex-wrap">
 
-                                {{-- JIKA PENDING: Beri Tombol Cepat "Kirim ke Lab" --}}
-                                @if (auth()->user()->role === 'Admin' && $item->status_booking === 'pending')
+                                {{-- JIKA PENDING & BELUM ADA PESANAN LAB: Beri Tombol Cepat "Kirim ke Lab" --}}
+                                @if (auth()->user()->role === 'Admin' && $item->status_booking === 'pending' && !$item->pesananLab)
                                 <a href="{{ route('pesanan-lab.create', $item->id) }}"
                                     class="flex items-center px-2.5 py-1.5 bg-[#e0f2fe] text-[#0369a1] text-xs font-bold rounded-md hover:bg-[#0284c7] hover:text-white transition-colors duration-200"
                                     title="Kirim Pesanan ke Laboratorium">
@@ -274,7 +304,10 @@
                                 </span>
                                 @else
                                 <button type="button"
-                                    @click="$dispatch('buka-modal-hapus', { id: '{{ $item->id }}', nomor: '{{ $item->no_pemesanan }}', tabel: 'pemesanan' })"
+                                    data-id="{{ $item->id }}"
+                                    data-nomor="{{ $item->no_pemesanan }}"
+                                    data-tabel="pemesanan"
+                                    @click="$dispatch('buka-modal-hapus', { id: $el.dataset.id, nomor: $el.dataset.nomor, tabel: $el.dataset.tabel })"
                                     class="flex items-center px-2.5 py-1.5 bg-[#d65f5f] text-white text-xs font-bold rounded-md hover:bg-[#b54d4d] cursor-pointer transition-colors duration-200">
                                     <i class="fa-solid fa-trash mr-1"></i> Hapus
                                 </button>

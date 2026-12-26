@@ -37,6 +37,7 @@ class LaporanWebController extends Controller
                 'siap_pasang',
                 'selesai'
             ])
+            ->whereHas('pesananLab')
             ->orderByDesc('created_at')
             ->get();
 
