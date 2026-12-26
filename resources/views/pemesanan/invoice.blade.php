@@ -456,9 +456,13 @@
                 </div>
                 @endif
                 @if(($data->diskon ?? 0) > 0)
+                @php
+                    $subtotalInvoice = ($totalItemGigi ?? $totalAcuan) + ($data->biaya_pemasangan ?? 0);
+                    $nominalDiskonTampil = max(0, $subtotalInvoice - (float) $data->harga_pasien);
+                @endphp
                 <div class="baris">
                     <span>Diskon ({{ (int)$data->diskon }}%)</span>
-                    <span style="color: #dc2626;">- Rp {{ number_format((($totalAcuan + ($data->biaya_pemasangan ?? 0)) * ($data->diskon / 100)), 0, ',', '.') }}</span>
+                    <span style="color: #dc2626;">- Rp {{ number_format($nominalDiskonTampil, 0, ',', '.') }}</span>
                 </div>
                 @endif
                 <div class="baris total">

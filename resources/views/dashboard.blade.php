@@ -8,10 +8,9 @@
         <p class="text-gray-500 text-sm">Selamat datang di Sistem Manajemen Protesa Klinik Winardi.</p>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+    <div class="grid grid-cols-1 {{ Auth::user()->role === 'Admin' ? 'md:grid-cols-3' : 'md:grid-cols-2' }} gap-6 mb-8">
         @if (Auth::user()->role === 'Admin')
         <a href="{{ route('pasien.index') }}">
-        @endif
             <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
                 <div class="flex justify-between items-start mb-4">
                     <div class="p-3 bg-teal-100 text-teal-600 rounded-lg">
@@ -24,7 +23,6 @@
                     {{ $totalPasien }}
                 </h3>
             </div>
-        @if (Auth::user()->role === 'Admin')
         </a>
         @endif
         <a href="{{ route('pemesanan.index') }}">

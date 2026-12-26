@@ -8,6 +8,7 @@ use App\Models\Dokter;
 use App\Models\Pasien;
 use App\Models\Pemeriksaan;
 use App\Models\Pemesanan;
+use App\Models\PesananLab;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -26,8 +27,10 @@ class LaporanWebControllerTest extends TestCase
     public function test_index_returns_view_with_report_rows(): void
     {
         // Arrange
-        Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
-        Pemesanan::factory()->create(['status_booking' => 'selesai']);
+        $p1 = Pemesanan::factory()->create(['status_booking' => 'proses_lab']);
+        $p2 = Pemesanan::factory()->create(['status_booking' => 'selesai']);
+        PesananLab::factory()->create(['id_pemesanan' => $p1->id]);
+        PesananLab::factory()->create(['id_pemesanan' => $p2->id, 'tanggal_tiba' => now()->toDateString()]);
 
         $controller = new LaporanWebController();
 
@@ -93,13 +96,16 @@ class LaporanWebControllerTest extends TestCase
             'id_dokter' => $dokter->id,
         ]);
 
-        Pemesanan::factory()->create([
+        $o1 = Pemesanan::factory()->create([
             'id_pemeriksaan' => $pemeriksaan->id,
             'no_pemesanan'   => 'QA-101',
             'status_booking' => 'proses_lab',
         ]);
-        Pemesanan::factory()->create(['status_booking' => 'siap_pasang']);
-        Pemesanan::factory()->create(['status_booking' => 'selesai']);
+        $o2 = Pemesanan::factory()->create(['status_booking' => 'siap_pasang']);
+        $o3 = Pemesanan::factory()->create(['status_booking' => 'selesai']);
+        PesananLab::factory()->create(['id_pemesanan' => $o1->id]);
+        PesananLab::factory()->create(['id_pemesanan' => $o2->id, 'tanggal_tiba' => now()->toDateString()]);
+        PesananLab::factory()->create(['id_pemesanan' => $o3->id, 'tanggal_tiba' => now()->toDateString()]);
 
         $response = $this->actingAs($admin)->get('/laporan');
 
@@ -112,5 +118,30 @@ class LaporanWebControllerTest extends TestCase
         // Ensure JS counts only status === "selesai" for sumSelesai and filters on row.dokter
         $response->assertSee('r.status === "selesai"', false);
         $response->assertSee('(row.dokter || \'\').toLowerCase().includes(cari)', false);
+    }
+
+    /**
+     * KG-09: LaporanWebController::index must exclude bookings without PesananLab so it matches LaporanPemesananExport.
+     */
+    public function test_index_excludes_orders_without_pesanan_lab_to_match_export(): void
+    {
+        $valid = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'QA-101',
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create(['id_pemesanan' => $valid->id]);
+
+        // Orphan booking without PesananLab record (e.g. QA-444)
+        Pemesanan::factory()->create([
+            'no_pemesanan'   => 'QA-444',
+            'status_booking' => 'proses_lab',
+        ]);
+
+        $viewData = (new LaporanWebController())->index()->getData();
+        $webNos = $viewData['reportRows']->pluck('no')->all();
+        $exportNos = (new LaporanPemesananExport())->collection()->pluck('no_pemesanan')->all();
+
+        self::assertSame(['QA-101'], $webNos);
+        self::assertSame($exportNos, $webNos);
     }
 }

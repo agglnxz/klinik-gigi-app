@@ -141,4 +141,30 @@ class PemesananTest extends TestCase
             'status_bayar_pasien' => 'sudah_lunas',
         ]);
     }
+
+    #[Test]
+    public function pemesanan_index_renders_validation_error_banner_when_status_update_is_rejected(): void
+    {
+        $admin = $this->admin();
+        $pemesanan = Pemesanan::factory()->create([
+            'status_booking'      => 'selesai',
+            'status_bayar_pasien' => 'sudah_lunas',
+            'tanggal_pelunasan'   => '2026-12-20',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemesanan->id,
+            'tanggal_tiba' => '2026-12-19',
+        ]);
+
+        $response = $this->actingAs($admin)
+            ->from('/pemesanan')
+            ->followingRedirects()
+            ->patch("/pemesanan/{$pemesanan->id}/update-status", [
+                'status_bayar_pasien' => 'belum_lunas',
+            ]);
+
+        $response->assertOk();
+        $response->assertSee('Perubahan Status Ditolak');
+        $response->assertSee('Pembayaran pasien belum lunas. Pesanan berstatus Selesai tidak dapat menggunakan status Belum Lunas.');
+    }
 }

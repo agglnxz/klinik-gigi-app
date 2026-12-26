@@ -16,6 +16,12 @@
         </div>
 
         <div class="bg-white rounded-2xl shadow-md border border-gray-100 p-8 max-w-4xl">
+            @if (session('error'))
+                <div class="mb-5 p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm flex items-center">
+                    <i class="fa-solid fa-circle-exclamation mr-2 text-base"></i>
+                    {{ session('error') }}
+                </div>
+            @endif
             <form action="{{ route('pesanan-lab.store') }}" method="POST">
                 @csrf
 

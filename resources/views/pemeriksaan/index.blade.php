@@ -192,7 +192,10 @@
                                                 </a>
 
                                                 <button type="button"
-                                                    @click="$dispatch('buka-modal-hapus', { id: '{{ $item->id }}', nomor: '{{ $item->no_pemeriksaan }}', tabel: 'pemeriksaan' })"
+                                                    data-id="{{ $item->id }}"
+                                                    data-nomor="{{ $item->no_pemeriksaan }}"
+                                                    data-tabel="pemeriksaan"
+                                                    @click="$dispatch('buka-modal-hapus', { id: $el.dataset.id, nomor: $el.dataset.nomor, tabel: $el.dataset.tabel })"
                                                     class="flex items-center px-3 py-1.5 bg-[#d65f5f] text-white text-xs font-bold rounded-md hover:bg-[#b54d4d] cursor-pointer">
                                                     <i class="fa-solid fa-trash mr-1.5"></i> Hapus
                                                 </button>
