@@ -222,7 +222,7 @@ class PesananLabWebController extends Controller
             'id_lab'           => 'required|exists:laboratorium,id',
             'tanggal_dikirim'  => 'required|date',
             'estimasi_selesai' => 'required|date|after_or_equal:tanggal_dikirim',
-            'tanggal_tiba'     => 'nullable|date|after_or_equal:tanggal_dikirim',
+            'tanggal_tiba'     => 'nullable|date|after_or_equal:tanggal_dikirim|before_or_equal:today',
             'biaya_lab'        => 'required|numeric|min:0',
             'status_bayar_lab' => 'required|in:belum_lunas,sudah_lunas',
         ]);
@@ -271,12 +271,18 @@ class PesananLabWebController extends Controller
     {
         $pesananLab = PesananLab::with('pemesanan')->findOrFail($id);
 
+        // KG-12: Abaikan konfirmasi ulang jika pesanan sudah pernah ditandai tiba atau booking sudah siap_pasang/selesai
+        $bookingStatus = $pesananLab->pemesanan?->status_booking;
+        if ($pesananLab->tanggal_tiba !== null || in_array($bookingStatus, ['siap_pasang', 'selesai'], true)) {
+            return back()->with('error', 'Pesanan lab ini sudah dikonfirmasi tiba sebelumnya.');
+        }
+
         $tanggalTiba = $request->input('tanggal_tiba', Carbon::today()->toDateString());
         $tanggalKirim = Carbon::parse($pesananLab->tanggal_dikirim)->toDateString();
 
         Validator::make(
             ['tanggal_tiba' => $tanggalTiba],
-            ['tanggal_tiba' => 'required|date|after_or_equal:' . $tanggalKirim]
+            ['tanggal_tiba' => 'required|date|after_or_equal:' . $tanggalKirim . '|before_or_equal:today']
         )->validate();
 
         DB::beginTransaction();

@@ -11,6 +11,7 @@ use Maatwebsite\Excel\Concerns\WithCustomStartCell;
 use Maatwebsite\Excel\Concerns\WithEvents;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
+use Maatwebsite\Excel\Concerns\WithStrictNullComparison;
 use Maatwebsite\Excel\Events\AfterSheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
@@ -23,6 +24,7 @@ class LaporanPemesananExport implements
     WithHeadings,
     WithMapping,
     WithCustomStartCell,
+    WithStrictNullComparison,
     WithEvents
 {
     private ?Collection $data = null;
@@ -58,20 +60,20 @@ class LaporanPemesananExport implements
                 'selesai',
             ])
             ->whereHas('pesananLab', function ($q) {
-                $q->when($this->dari, function ($query) {
+                $q->when($this->dari !== null && $this->dari !== '', function ($query) {
                     $query->whereDate('tanggal_dikirim', '>=', $this->dari);
                 });
 
-                $q->when($this->sampai, function ($query) {
+                $q->when($this->sampai !== null && $this->sampai !== '', function ($query) {
                     $query->whereDate('tanggal_dikirim', '<=', $this->sampai);
                 });
             });
 
-        $query->when($this->status, function ($q) {
+        $query->when($this->status !== null && $this->status !== '', function ($q) {
             $q->where('status_booking', $this->status);
         });
 
-        $query->when($this->search, function ($q) {
+        $query->when($this->search !== null && $this->search !== '', function ($q) {
             $search = '%' . $this->search . '%';
 
             $q->where(function ($query) use ($search) {

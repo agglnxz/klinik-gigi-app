@@ -110,6 +110,8 @@
                                 Tanggal Tiba di Klinik (Opsional)
                             </label>
                             <input type="date" name="tanggal_tiba" id="tanggal_tiba"
+                                min="{{ old('tanggal_dikirim', \Carbon\Carbon::parse($data->tanggal_dikirim)->format('Y-m-d')) }}"
+                                max="{{ now()->toDateString() }}"
                                 value="{{ old('tanggal_tiba', $data->tanggal_tiba ? \Carbon\Carbon::parse($data->tanggal_tiba)->format('Y-m-d') : '') }}"
                                 class="w-full px-4 py-3 bg-gray-50 border-none rounded-lg focus:ring-2 focus:ring-teal-500 text-sm font-medium text-gray-800 @error('tanggal_tiba') ring-2 ring-red-500 @enderror">
                             <p class="text-[11px] text-gray-400 mt-1">Kosongkan jika protesa gigi masih dalam pengerjaan oleh pihak laboratorium.</p>
@@ -155,6 +157,7 @@
             const inputBiayaLab = document.getElementById('biaya_lab');
             const tglKirim = document.getElementById('tanggal_dikirim');
             const tglSelesai = document.getElementById('estimasi_selesai');
+            const tglTiba = document.getElementById('tanggal_tiba');
 
             if (inputBiayaLab) {
                 inputBiayaLab.addEventListener('input', function() {
@@ -178,8 +181,14 @@
                     if (tglSelesai.value < this.value) {
                         tglSelesai.value = this.value;
                     }
+                    if (tglTiba) {
+                        tglTiba.min = this.value;
+                    }
                 });
                 tglSelesai.min = tglKirim.value;
+                if (tglTiba) {
+                    tglTiba.min = tglKirim.value;
+                }
             }
         });
     </script>
