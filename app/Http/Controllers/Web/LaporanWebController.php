@@ -12,12 +12,17 @@ class LaporanWebController extends Controller
 {
     public function export(Request $request)
     {
+        $rawSearch = trim((string) $request->input('search', ''));
+        $rawDari   = trim((string) $request->input('dari', ''));
+        $rawSampai = trim((string) $request->input('sampai', ''));
+        $rawStatus = trim((string) $request->input('status', ''));
+
         return Excel::download(
             new LaporanPemesananExport(
-                $request->string('search')->trim()->value() ?: null,
-                $request->string('dari')->value() ?: null,
-                $request->string('sampai')->value() ?: null,
-                $request->string('status')->value() ?: null,
+                $rawSearch !== '' ? $rawSearch : null,
+                $rawDari !== '' ? $rawDari : null,
+                $rawSampai !== '' ? $rawSampai : null,
+                $rawStatus !== '' ? $rawStatus : null,
             ),
             'laporan_pemesanan_gigi_palsu.xlsx'
         );

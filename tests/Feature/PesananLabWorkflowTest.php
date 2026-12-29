@@ -8,6 +8,7 @@ use App\Models\Pemesanan;
 use App\Models\PemesananItem;
 use App\Models\PesananLab;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -258,5 +259,160 @@ class PesananLabWorkflowTest extends TestCase
         $dirRes->assertOk();
         $dirRes->assertDontSee('Total Pasien');
         $dirRes->assertDontSee(route('pasien.index'), false);
+    }
+
+    #[Test]
+    public function kg12_rejects_duplicate_mark_as_arrived_after_selesai_and_allows_first_arrival(): void
+    {
+        $admin = $this->admin();
+        $today = Carbon::today()->toDateString();
+        $kirimDate = Carbon::today()->subDays(5)->toDateString();
+        $originalArrival = Carbon::today()->subDays(2)->toDateString();
+
+        // Case 1: First normal arrival transitions proses_lab -> siap_pasang
+        $pemActive = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'KG12-ACTIVE',
+            'status_booking' => 'proses_lab',
+        ]);
+        $labActive = PesananLab::factory()->create([
+            'id_pemesanan'    => $pemActive->id,
+            'tanggal_dikirim' => $kirimDate,
+            'tanggal_tiba'    => null,
+        ]);
+
+        $firstRes = $this->actingAs($admin)->patch("/pesanan-lab/{$labActive->id}/mark-as-arrived");
+        $firstRes->assertRedirect();
+        $firstRes->assertSessionHas('success');
+        $this->assertSame('siap_pasang', $pemActive->fresh()->status_booking);
+        $this->assertSame($today, Carbon::parse($labActive->fresh()->tanggal_tiba)->toDateString());
+
+        // Case 2: Stale tab submits markAsArrived on already-completed order -> rejected, status & date preserved
+        $pemDone = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'KG12-DONE',
+            'status_booking' => 'selesai',
+        ]);
+        $labDone = PesananLab::factory()->create([
+            'id_pemesanan'    => $pemDone->id,
+            'tanggal_dikirim' => $kirimDate,
+            'tanggal_tiba'    => $originalArrival,
+        ]);
+
+        $staleRes = $this->actingAs($admin)->patch("/pesanan-lab/{$labDone->id}/mark-as-arrived");
+        $staleRes->assertRedirect();
+        $staleRes->assertSessionHas('error');
+        $this->assertSame('selesai', $pemDone->fresh()->status_booking);
+        $this->assertSame($originalArrival, Carbon::parse($labDone->fresh()->tanggal_tiba)->toDateString());
+    }
+
+    #[Test]
+    public function kg13_prevents_reverting_siap_pasang_to_proses_lab_while_arrived(): void
+    {
+        $admin = $this->admin();
+        $direktur = $this->direktur();
+        $gigi = JenisGigi::factory()->create(['estimasi_biaya' => 300000, 'is_aktif' => true]);
+
+        $pemSiap = Pemesanan::factory()->create([
+            'no_pemesanan'        => 'KG13-SIAP',
+            'status_booking'      => 'siap_pasang',
+            'status_bayar_pasien' => 'sudah_lunas',
+            'tanggal_pelunasan'   => Carbon::today()->toDateString(),
+        ]);
+        PemesananItem::create([
+            'id_pemesanan'      => $pemSiap->id,
+            'id_jenis_gigi'     => $gigi->id,
+            'harga_jual_pasien' => 300000,
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan'    => $pemSiap->id,
+            'tanggal_dikirim' => Carbon::today()->subDays(4)->toDateString(),
+            'tanggal_tiba'    => Carbon::today()->subDays(1)->toDateString(),
+        ]);
+
+        // Status dropdown revert to proses_lab must be rejected via validation error
+        $statusRes = $this->actingAs($admin)->patch("/pemesanan/{$pemSiap->id}/update-status", [
+            'status_booking' => 'proses_lab',
+        ]);
+        $statusRes->assertRedirect();
+        $statusRes->assertSessionHasErrors('status_booking');
+        $this->assertSame('siap_pasang', $pemSiap->fresh()->status_booking);
+
+        // Full update form by Direktur reverting to proses_lab must also be rejected
+        $updateRes = $this->actingAs($direktur)->put("/pemesanan/{$pemSiap->id}", [
+            'no_pemesanan'        => $pemSiap->no_pemesanan,
+            'id_pemeriksaan'      => $pemSiap->id_pemeriksaan,
+            'biaya_pemasangan'    => 100000,
+            'diskon'              => 0,
+            'status_booking'      => 'proses_lab',
+            'status_bayar_pasien' => 'sudah_lunas',
+            'items'               => [$gigi->id],
+        ]);
+        $updateRes->assertRedirect();
+        $updateRes->assertSessionHas('error');
+        $this->assertSame('siap_pasang', $pemSiap->fresh()->status_booking);
+
+        // Legitimate forward transition siap_pasang -> selesai still works
+        $forwardRes = $this->actingAs($admin)->patch("/pemesanan/{$pemSiap->id}/update-status", [
+            'status_booking' => 'selesai',
+        ]);
+        $forwardRes->assertRedirect();
+        $forwardRes->assertSessionHas('success');
+        $this->assertSame('selesai', $pemSiap->fresh()->status_booking);
+    }
+
+    #[Test]
+    public function kg14_rejects_future_tanggal_tiba_and_allows_today(): void
+    {
+        $admin = $this->admin();
+        $direktur = $this->direktur();
+        $kirimDate = Carbon::today()->subDays(3)->toDateString();
+        $futureDate = Carbon::today()->addDays(2)->toDateString();
+        $todayDate = Carbon::today()->toDateString();
+
+        $pemesanan = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'KG14-FUTURE',
+            'status_booking' => 'proses_lab',
+        ]);
+        $lab = PesananLab::factory()->create([
+            'id_pemesanan'     => $pemesanan->id,
+            'tanggal_dikirim'  => $kirimDate,
+            'tanggal_tiba'     => null,
+            'biaya_lab'        => 200000,
+            'status_bayar_lab' => 'belum_lunas',
+        ]);
+
+        // Future tanggal_tiba on markAsArrived (Admin) must fail validation
+        $markFutureRes = $this->actingAs($admin)->patch("/pesanan-lab/{$lab->id}/mark-as-arrived", [
+            'tanggal_tiba' => $futureDate,
+        ]);
+        $markFutureRes->assertSessionHasErrors('tanggal_tiba');
+        $this->assertNull($lab->fresh()->tanggal_tiba);
+        $this->assertSame('proses_lab', $pemesanan->fresh()->status_booking);
+
+        // Future tanggal_tiba on edit/update (Direktur) must fail validation and keep status proses_lab
+        $futureRes = $this->actingAs($direktur)->put("/pesanan-lab/{$lab->id}", [
+            'id_lab'           => $lab->id_lab,
+            'tanggal_dikirim'  => $kirimDate,
+            'estimasi_selesai' => Carbon::today()->addDay()->toDateString(),
+            'tanggal_tiba'     => $futureDate,
+            'biaya_lab'        => 200000,
+            'status_bayar_lab' => 'belum_lunas',
+        ]);
+        $futureRes->assertSessionHasErrors('tanggal_tiba');
+        $this->assertNull($lab->fresh()->tanggal_tiba);
+        $this->assertSame('proses_lab', $pemesanan->fresh()->status_booking);
+
+        // Today's date is valid and promotes status_booking to siap_pasang
+        $todayRes = $this->actingAs($direktur)->put("/pesanan-lab/{$lab->id}", [
+            'id_lab'           => $lab->id_lab,
+            'tanggal_dikirim'  => $kirimDate,
+            'estimasi_selesai' => Carbon::today()->addDay()->toDateString(),
+            'tanggal_tiba'     => $todayDate,
+            'biaya_lab'        => 200000,
+            'status_bayar_lab' => 'belum_lunas',
+        ]);
+        $todayRes->assertRedirect();
+        $todayRes->assertSessionHas('success');
+        $this->assertSame($todayDate, Carbon::parse($lab->fresh()->tanggal_tiba)->toDateString());
+        $this->assertSame('siap_pasang', $pemesanan->fresh()->status_booking);
     }
 }

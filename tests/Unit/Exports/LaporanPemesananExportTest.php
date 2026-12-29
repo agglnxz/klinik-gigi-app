@@ -11,9 +11,13 @@ use App\Models\Pemeriksaan;
 use App\Models\Pemesanan;
 use App\Models\PemesananItem;
 use App\Models\PesananLab;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Maatwebsite\Excel\Events\AfterSheet;
+use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -399,5 +403,134 @@ class LaporanPemesananExportTest extends TestCase
         $resLab = (new LaporanPemesananExport(search: 'Lab Uji 2'))->collection();
         self::assertCount(1, $resLab);
         self::assertTrue($resLab->contains('id', $pem2->id));
+    }
+
+    /**
+     * KG-15: Search query "0" must not be treated as empty/falsy on screen or Excel export.
+     */
+    public function test_kg15_export_preserves_zero_search_query_and_matches_screen(): void
+    {
+        $admin = User::factory()->create(['role' => 'Admin']);
+        $pasienWithZero = Pasien::factory()->create(['nama' => 'Pasien 0 Khusus']);
+        $pasienWithoutZero = Pasien::factory()->create(['nama' => 'Pasien Beta Tanpa Angka']);
+
+        $pemZero = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'KG-099',
+            'id_pemeriksaan' => Pemeriksaan::factory()->create(['id_pasien' => $pasienWithZero->id])->id,
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create(['id_pemesanan' => $pemZero->id]);
+
+        $pemOther = Pemesanan::factory()->create([
+            'no_pemesanan'   => 'KG-111',
+            'id_pemeriksaan' => Pemeriksaan::factory()->create(['id_pasien' => $pasienWithoutZero->id])->id,
+            'status_booking' => 'proses_lab',
+        ]);
+        PesananLab::factory()->create(['id_pemesanan' => $pemOther->id]);
+
+        // Direct export collection with search = "0"
+        $collection = (new LaporanPemesananExport(search: '0'))->collection();
+        self::assertCount(1, $collection);
+        self::assertTrue($collection->contains('id', $pemZero->id));
+        self::assertFalse($collection->contains('id', $pemOther->id));
+
+        // Controller web screen loads full JSON reportRows (client-side Alpine/JS getFiltered preserves "0")
+        $screenRes = $this->actingAs($admin)->get('/laporan');
+        $screenRes->assertOk();
+        $screenRes->assertViewHas('reportRows', function ($rows) {
+            return $rows->pluck('pasien')->contains('Pasien 0 Khusus');
+        });
+
+        // Controller Excel export with ?search=0 passes exact '0' string
+        Excel::fake();
+        $exportRes = $this->actingAs($admin)->get('/laporan/export?search=0');
+        $exportRes->assertOk();
+        Excel::assertDownloaded('laporan_pemesanan_gigi_palsu.xlsx', function (LaporanPemesananExport $export) use ($pemZero) {
+            $cols = $export->collection();
+            return $cols->count() === 1 && (int) $cols->first()->id === (int) $pemZero->id;
+        });
+    }
+
+    /**
+     * KG-16: Real .xlsx cells must preserve numeric 0 instead of writing blank cells for 0% discount or Rp0 total.
+     */
+    public function test_kg16_export_writes_numeric_zero_in_xlsx_for_zero_discount_and_zero_total(): void
+    {
+        $gigi = JenisGigi::factory()->create(['estimasi_biaya' => 500000]);
+
+        // 0% discount, non-zero total
+        $pemZeroDiskon = Pemesanan::factory()->create([
+            'no_pemesanan'     => 'KG16-DISKON0',
+            'biaya_pemasangan' => 100000,
+            'diskon'           => 0,
+            'harga_pasien'     => 600000,
+            'status_booking'   => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemZeroDiskon->id,
+            'biaya_lab'    => 150000,
+        ]);
+        PemesananItem::create([
+            'id_pemesanan'      => $pemZeroDiskon->id,
+            'id_jenis_gigi'     => $gigi->id,
+            'harga_jual_pasien' => 500000,
+        ]);
+
+        // 100% discount -> Tagihan Pasien (col M) = 0, Biaya Lab (col N) = 0
+        $pemZeroTotal = Pemesanan::factory()->create([
+            'no_pemesanan'     => 'KG16-TOTAL0',
+            'biaya_pemasangan' => 100000,
+            'diskon'           => 100,
+            'harga_pasien'     => 0,
+            'status_booking'   => 'proses_lab',
+        ]);
+        PesananLab::factory()->create([
+            'id_pemesanan' => $pemZeroTotal->id,
+            'biaya_lab'    => 0,
+        ]);
+        PemesananItem::create([
+            'id_pemesanan'      => $pemZeroTotal->id,
+            'id_jenis_gigi'     => $gigi->id,
+            'harga_jual_pasien' => 500000,
+        ]);
+
+        $rawBytes = Excel::raw(new LaporanPemesananExport(), \Maatwebsite\Excel\Excel::XLSX);
+        $tempFile = tempnam(sys_get_temp_dir(), 'kg16_') . '.xlsx';
+        file_put_contents($tempFile, $rawBytes);
+
+        try {
+            $spreadsheet = IOFactory::load($tempFile);
+            $sheet = $spreadsheet->getActiveSheet();
+
+            // Headings start at A9 so data rows begin at row 10+
+            $rowsByNo = [];
+            for ($rowIdx = 9; $rowIdx <= $sheet->getHighestRow(); $rowIdx++) {
+                $no = trim((string) $sheet->getCell("B{$rowIdx}")->getValue());
+                if ($no !== '') {
+                    $rowsByNo[$no] = $rowIdx;
+                }
+            }
+
+            self::assertArrayHasKey('KG16-DISKON0', $rowsByNo);
+            self::assertArrayHasKey('KG16-TOTAL0', $rowsByNo);
+
+            $rowDiskon0 = $rowsByNo['KG16-DISKON0'];
+            $cellL = $sheet->getCell("L{$rowDiskon0}");
+            self::assertNotNull($cellL->getValue());
+            self::assertSame(DataType::TYPE_NUMERIC, $cellL->getDataType());
+            self::assertSame(0.0, (float) $cellL->getValue());
+
+            $rowTotal0 = $rowsByNo['KG16-TOTAL0'];
+            $cellM = $sheet->getCell("M{$rowTotal0}");
+            $cellN = $sheet->getCell("N{$rowTotal0}");
+            self::assertNotNull($cellM->getValue());
+            self::assertSame(DataType::TYPE_NUMERIC, $cellM->getDataType());
+            self::assertSame(0.0, (float) $cellM->getValue());
+            self::assertNotNull($cellN->getValue());
+            self::assertSame(DataType::TYPE_NUMERIC, $cellN->getDataType());
+            self::assertSame(0.0, (float) $cellN->getValue());
+        } finally {
+            @unlink($tempFile);
+        }
     }
 }

@@ -258,6 +258,7 @@ class PemesananWebController extends Controller
         $effectiveStatusBooking = $request->input('status_booking', $pemesanan->status_booking);
         $effectiveStatusBayar   = $request->input('status_bayar_pasien', $pemesanan->status_bayar_pasien);
         $hasLabOrder            = !is_null($pemesanan->pesananLab);
+        $isTibaDiLab            = $hasLabOrder && !is_null($pemesanan->pesananLab->tanggal_tiba);
         $errors                 = [];
 
         // KG-07: Cegah mengembalikan status ke Pending jika sudah memiliki order laboratorium aktif
@@ -265,9 +266,13 @@ class PemesananWebController extends Controller
             $errors['status_booking'] = 'Aksi Ditolak: Pemesanan ini sudah memiliki pesanan laboratorium aktif dan tidak dapat dikembalikan ke status Pending.';
         }
 
-        // KG-09: Cegah mengubah status ke Proses Lab tanpa data Pesanan Lab aktif
-        if ($request->has('status_booking') && $effectiveStatusBooking === 'proses_lab' && !$hasLabOrder) {
-            $errors['status_booking'] = 'Aksi Ditolak: Pesanan belum memiliki Pesanan Lab. Silakan kirim ke laboratorium terlebih dahulu melalui tombol "Ke Lab".';
+        // KG-09 & KG-13: Cegah mengubah status ke Proses Lab tanpa data Pesanan Lab aktif atau jika gigi sudah tiba
+        if ($request->has('status_booking') && $effectiveStatusBooking === 'proses_lab') {
+            if (!$hasLabOrder) {
+                $errors['status_booking'] = 'Aksi Ditolak: Pesanan belum memiliki Pesanan Lab. Silakan kirim ke laboratorium terlebih dahulu melalui tombol "Ke Lab".';
+            } elseif ($isTibaDiLab) {
+                $errors['status_booking'] = 'Aksi Ditolak: Gigi sudah tiba di klinik (tanggal tiba sudah tercatat). Status tidak dapat dikembalikan ke Proses Lab.';
+            }
         }
 
         // 🔴 VALIDASI KETAT STATUS 'SIAP PASANG' & 'SELESAI'
@@ -358,12 +363,17 @@ class PemesananWebController extends Controller
             'items.*'             => 'required|exists:jenis_gigi,id',
         ]);
 
-        // KG-07 & KG-09: Validasi keterkaitan status_booking dengan pesananLab saat edit oleh Direktur
+        // KG-07, KG-09 & KG-13: Validasi keterkaitan status_booking dengan pesananLab saat edit oleh Direktur
         if ($request->status_booking === 'pending' && $pemesanan->pesananLab) {
             return back()->withInput()->with('error', 'Aksi Ditolak: Pemesanan sudah memiliki Pesanan Lab aktif dan tidak dapat dikembalikan ke Pending.');
         }
-        if ($request->status_booking === 'proses_lab' && !$pemesanan->pesananLab) {
-            return back()->withInput()->with('error', 'Aksi Ditolak: Pesanan belum memiliki data Pesanan Lab.');
+        if ($request->status_booking === 'proses_lab') {
+            if (!$pemesanan->pesananLab) {
+                return back()->withInput()->with('error', 'Aksi Ditolak: Pesanan belum memiliki data Pesanan Lab.');
+            }
+            if (!is_null($pemesanan->pesananLab->tanggal_tiba)) {
+                return back()->withInput()->with('error', 'Aksi Ditolak: Gigi sudah tiba di klinik (tanggal tiba sudah tercatat). Status tidak dapat dikembalikan ke Proses Lab.');
+            }
         }
 
         // 🔴 VALIDASI KETAT STATUS 'SIAP PASANG' & 'SELESAI'

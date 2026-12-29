@@ -21,6 +21,31 @@
             @endif
         </div>
 
+        {{-- ALERT FEEDBACK & VALIDATION ERRORS --}}
+        @if (session('success'))
+            <div class="p-4 bg-teal-50 border border-teal-200 text-teal-700 rounded-xl text-sm flex items-center shadow-sm">
+                <i class="fa-solid fa-circle-check mr-2 text-base"></i>
+                {{ session('success') }}
+            </div>
+        @endif
+
+        @if (session('error'))
+            <div class="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm flex items-center shadow-sm">
+                <i class="fa-solid fa-circle-exclamation mr-2 text-base"></i>
+                {{ session('error') }}
+            </div>
+        @endif
+
+        @if ($errors->any())
+            <div class="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm shadow-sm">
+                <ul class="list-disc list-inside space-y-0.5 text-xs">
+                    @foreach ($errors->all() as $err)
+                        <li>{{ $err }}</li>
+                    @endforeach
+                </ul>
+            </div>
+        @endif
+
         {{-- STATISTIK WIDGET OPERASIONAL LAB --}}
         <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
 

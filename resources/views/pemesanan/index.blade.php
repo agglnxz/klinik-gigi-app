@@ -241,8 +241,8 @@
                                         PENDING
                                     </option>
 
-                                    <option value="proses_lab" {{ $item->status_booking === 'proses_lab' ? 'selected' : '' }} {{ !$hasLabOrder ? 'disabled' : '' }}>
-                                        PROSES LAB {{ !$hasLabOrder ? '(Belum Ke Lab)' : '' }}
+                                    <option value="proses_lab" {{ $item->status_booking === 'proses_lab' ? 'selected' : '' }} {{ (!$hasLabOrder || $isTibaDiLab) ? 'disabled' : '' }}>
+                                        PROSES LAB {{ !$hasLabOrder ? '(Belum Ke Lab)' : ($isTibaDiLab ? '(Sudah Tiba)' : '') }}
                                     </option>
 
                                     {{-- Disable opsi jika belum tiba dari Lab --}}
